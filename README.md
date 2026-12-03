@@ -18,7 +18,7 @@ Links an Android phone and a computer over Bluetooth LE: notifications, music bo
 - **A portable core:** Bluetooth central, pairing and encryption, the message layer, file transfer and the features that aren't tied to macOS, in one codebase for all three systems.
 - **Windows and Linux versions.**
 - **Touch Bar pieces become GoobBar plugins** (notifications, transfer progress), no longer messages to LyricsBar.
-- **Music goes through media sources** (contract in the root README): GoobLink shows on the phone, and hands over, whichever source is chosen. That replaces today's mix of `media-control`, LyricsBar's own reports and LyricsBar-held Spotify calls. Spotify hand-over becomes the Spotify source's job; GoobLink itself holds no Spotify login.
+- **Music goes through media sources** (contract in the root README): GoobLink shows on the phone, and hands over, whichever source is chosen. That replaces today's mix of `media-control`, LyricsBar's own reports and LyricsBar-held Spotify calls. Spotify hand-over becomes the Spotify source's job; GoobLink itself holds no Spotify login. That source is written last of all, so the new GoobLink hands over GoobMusic only until then (today's app keeps its Spotify routes meanwhile).
 - **The phone app stays** as it is, restyled to GoobKit's token sheet.
 
 ## What is tied to macOS today (each needs an answer per system)
