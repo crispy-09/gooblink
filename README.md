@@ -14,7 +14,7 @@ Links an Android phone and a computer over Bluetooth LE: notifications, music bo
 
 ## What changes
 
-- **Shared UI:** the settings window, and the menu bar panel if it can be done well, move to GoobKit.
+- **Shared UI:** the settings window and the menu bar panel both move to GoobKit (the panel on the web UI is something GoobKit has to prove first; a thin native shell holding the web view is the fallback).
 - **A portable core:** Bluetooth central, pairing and encryption, the message layer, file transfer and the features that aren't tied to macOS, in one codebase for all three systems.
 - **Windows and Linux versions.**
 - **Touch Bar pieces become GoobBar plugins** (notifications, transfer progress), no longer messages to LyricsBar.
@@ -45,6 +45,6 @@ Links an Android phone and a computer over Bluetooth LE: notifications, music bo
 
 - **Core language:** Go (matches Wails and GoobMessages desktop; Bluetooth libraries exist but L2CAP support is thin), Rust (best cross-platform Bluetooth, a second language in the ecosystem), or keep Swift on the Mac and write the others separately (no shared core)?
 - **The Mac app:** rewritten on the shared core, or kept native with only its UI replaced? The native app works well and uses things only macOS has.
-- **Menu bar panel:** native or web UI (see GoobKit's questions).
+- **Spotify hand-over:** today it runs through LyricsBar, which holds the Spotify login and calls Spotify Connect. GoobMusic has no Spotify, so either GoobLink does that itself (it would hold the login) or Spotify hand-over is dropped.
 - **Local channel off the Mac:** how apps prove who they are to each other without code signatures.
 - **Root-only features** (direct link, phone screenshot, hotspot button) are unchanged on the phone, but joining the phone's network differs per system.
