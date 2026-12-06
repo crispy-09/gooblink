@@ -5,14 +5,14 @@ package main
 
 import (
 	"embed"
-	"fmt"
 	"log"
 	"os"
 	"runtime"
 	"slices"
-	"strings"
 
 	"goobkit/theme"
+
+	"gooblink/internal/control"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
@@ -34,9 +34,10 @@ var assets embed.FS
 
 func main() {
 	startHidden := slices.Contains(os.Args[1:], "--hidden") // used by autostart: start in the tray
-	// `notify` is for a GoobLink that is already running (it reaches it as a second launch); started on its
-	// own, there is nobody to pass it to.
-	notifyOnly := len(os.Args) > 1 && isCommand(os.Args[1])
+	// A command (--status, notify, …) goes to the running GoobLink over the control channel; it never starts the app.
+	if len(os.Args) > 1 && isCommand(os.Args[1]) {
+		os.Exit(runCommand(os.Args[1:], os.Stdout, os.Stderr))
+	}
 
 	settings, err := NewSettings(appSettings)
 	if err != nil {
@@ -73,21 +74,10 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: appID,
 			// Opening the app again brings its window forward instead of starting a second copy.
-			OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
-				// `GoobLink notify <title> [text]` (proposed): a notification on the phone, from a script.
-				if handleCommand(d.Args[1:], svc, mainWindow) {
-					return
-				}
-				showMain(mainWindow)
-			},
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) { showMain(mainWindow) },
 		},
 	})
 	settings.app = app
-	if notifyOnly {
-		// Reaching here means no copy was running (a running one would have taken the arguments and this one ended).
-		fmt.Fprintln(os.Stderr, "GoobLink isn't running")
-		os.Exit(1)
-	}
 
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:      "main",
@@ -122,6 +112,13 @@ func main() {
 
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go start(app, settings, ns, svc)
+		h := &controlHandler{svc: svc, settings: settings, main: mainWindow, bar: newBarFeed(svc)}
+		if srv, err := control.Listen(control.Folder(appID), controlChecker(), []string{appID}, h.handle, func(s string) { log.Print(s) }); err != nil {
+			log.Printf("control channel: %v", err)
+		} else {
+			h.bar.srv = srv
+			app.OnShutdown(srv.Close)
+		}
 	})
 	mainWindow.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		if files := e.Context().DroppedFiles(); len(files) > 0 && svc.core != nil {
@@ -148,40 +145,4 @@ func showMain(w *application.WebviewWindow) {
 			application.Get().Show() // also activates the app, so the window comes to the front
 		}
 	})
-}
-
-// The commands a script can give a running GoobLink (they reach it as a second launch). As in the legacy app they
-// only start actions or switch states; nothing returns content.
-//
-//	GoobLink --ring | --phone-dnd on|off | --settings <pane> | notify <title> [text]
-func isCommand(a string) bool {
-	return a == "notify" || a == "--ring" || a == "--phone-dnd" || a == "--settings"
-}
-
-func handleCommand(args []string, svc *Link, main *application.WebviewWindow) bool {
-	if len(args) == 0 || !isCommand(args[0]) {
-		return false
-	}
-	c := svc.core
-	if c == nil {
-		return true
-	}
-	switch args[0] {
-	case "notify":
-		if len(args) >= 2 {
-			c.NotifyPhone("", args[1], strings.Join(args[2:], " "))
-		}
-	case "--ring":
-		c.Ring(true)
-	case "--phone-dnd":
-		if len(args) >= 2 {
-			c.SetPhoneDND(args[1] == "on")
-		}
-	case "--settings":
-		showMain(main)
-		if len(args) >= 2 {
-			main.EmitEvent("navigate", args[1])
-		}
-	}
-	return true
 }
