@@ -3,7 +3,7 @@
 package ble
 
 /*
-#cgo CFLAGS: -x objective-c -fobjc-arc -mmacosx-version-min=13.0
+#cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework CoreBluetooth -framework Foundation
 #include <stdlib.h>
 #include "central_darwin.h"

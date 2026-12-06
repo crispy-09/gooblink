@@ -1,0 +1,22 @@
+{
+  "name": "gooblink-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build:dev": "vite build --minify false --mode development",
+    "build": "vite build --mode production",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@goobkit/ui": "file:../../GoobKit/ui",
+    "@lucide/svelte": "^1.86.0",
+    "@wailsio/runtime": "3.1.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "svelte": "^5.60.0",
+    "vite": "^8.4.1"
+  }
+}

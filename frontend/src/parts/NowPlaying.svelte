@@ -1,0 +1,72 @@
+<!--
+  What plays on the phone and on this computer, with their buttons, and the hand-over between them. The computer's
+  side comes from media sources (GoobMusic and others); the phone's from its own player.
+-->
+<script>
+  import { IconButton } from '@goobkit/ui'
+  import Play from '@lucide/svelte/icons/play'
+  import Pause from '@lucide/svelte/icons/pause'
+  import SkipBack from '@lucide/svelte/icons/skip-back'
+  import SkipForward from '@lucide/svelte/icons/skip-forward'
+  import Smartphone from '@lucide/svelte/icons/smartphone'
+  import Monitor from '@lucide/svelte/icons/monitor'
+  import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left'
+  import { view, Link, positionNow, clock } from '../lib/link.svelte.js'
+  import { settings } from '../lib/settings.svelte.js'
+
+  let { compact = false } = $props()
+  let now = $state(Date.now())
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 1000)
+    return () => clearInterval(t)
+  })
+  const ready = $derived(view.link?.phase === 'ready')
+  const phone = $derived(ready && settings.showPhoneMedia ? view.phoneMedia : null)
+  const here = $derived(view.computerMedia)
+</script>
+
+{#snippet card(m, side, art)}
+  <div class="card" class:compact>
+    {#if art}<img class="art" src={art} alt="" />{:else}<div class="art blank">{#if side === 'phone'}<Smartphone size={18} strokeWidth={2} aria-hidden="true" />{:else}<Monitor size={18} strokeWidth={2} aria-hidden="true" />{/if}</div>{/if}
+    <div class="text">
+      <span class="title">{m.title}</span>
+      <span class="sub">{[m.artist, m.app].filter(Boolean).join(' · ')}</span>
+      {#if m.duration > 0}
+        <span class="time">{clock(positionNow(m, now))} / {clock(m.duration)}</span>
+      {/if}
+    </div>
+    <div class="buttons">
+      {#if side === 'phone'}
+        <IconButton icon={SkipBack} size="sm" label="Previous" onclick={() => Link.PhoneCommand('prev', 0, '')} />
+        <IconButton icon={m.playing ? Pause : Play} size="sm" label={m.playing ? 'Pause' : 'Play'} onclick={() => Link.PhoneCommand(m.playing ? 'pause' : 'play', 0, '')} />
+        <IconButton icon={SkipForward} size="sm" label="Next" onclick={() => Link.PhoneCommand('next', 0, '')} />
+        {#if settings.handoff}<IconButton icon={ArrowRightLeft} size="sm" label="Carry on on this computer" onclick={() => Link.MoveToComputer()} />{/if}
+      {:else}
+        <IconButton icon={SkipBack} size="sm" label="Previous" onclick={() => Link.ComputerCommand('previous', 0)} />
+        <IconButton icon={m.playing ? Pause : Play} size="sm" label={m.playing ? 'Pause' : 'Play'} onclick={() => Link.ComputerCommand(m.playing ? 'pause' : 'play', 0)} />
+        <IconButton icon={SkipForward} size="sm" label="Next" onclick={() => Link.ComputerCommand('next', 0)} />
+        {#if settings.handoff && ready}<IconButton icon={ArrowRightLeft} size="sm" label="Carry on on the phone" onclick={() => Link.MoveToPhone()} />{/if}
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+{#if phone || here}
+  <div class="playing">
+    {#if phone}{@render card(phone, 'phone', phone.art)}{/if}
+    {#if here}{@render card(here, 'computer', '')}{/if}
+  </div>
+{/if}
+
+<style>
+  .playing { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); }
+  .card { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--surface); }
+  .art { width: 44px; height: 44px; border-radius: var(--radius-sm); object-fit: cover; flex: none; }
+  .blank { display: grid; place-items: center; background: var(--fill); color: var(--text-2); }
+  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .title { font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub, .time { color: var(--text-2); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .time { font-variant-numeric: tabular-nums; }
+  .buttons { display: flex; gap: 2px; flex: none; }
+  .compact .art { width: 36px; height: 36px; }
+</style>

@@ -4,3 +4,5 @@ frontend/node_modules/
 frontend/dist/
 frontend/bindings/
 build/darwin/Assets.car
+.task
+.wails

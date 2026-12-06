@@ -1,0 +1,17 @@
+{
+	"fixed": {
+		"file_version": "0.0.1",
+		"product_version": "0.0.1"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "0.0.1",
+			"ProductVersion": "0.0.1",
+			"CompanyName": "Goob",
+			"FileDescription": "Links an Android phone and this computer",
+			"LegalCopyright": "© Goob",
+			"ProductName": "GoobLink",
+			"Comments": "This is a comment"
+		}
+	}
+}

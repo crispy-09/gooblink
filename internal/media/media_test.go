@@ -48,7 +48,7 @@ func serve(t *testing.T) (*ms.Source, *handler, string) {
 	h := &handler{}
 	src, err := ms.Serve(ms.Config{ID: "dev.goob.testsource", Name: "Test source", Kind: ms.KindLibrary,
 		Capabilities: []string{"play", "pause", "next", "previous", "seek", "queue", "artwork", "playItems"},
-		Handler: h, Folder: dir, Checker: ms.SameUserOnly(), Consumers: map[string]string{"dev.gooblink.mac": "GoobLink"}})
+		Handler:      h, Folder: dir, Checker: ms.SameUserOnly(), Consumers: map[string]string{"dev.gooblink.mac": "GoobLink"}})
 	if err != nil {
 		t.Fatal(err)
 	}

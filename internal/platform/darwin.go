@@ -3,7 +3,7 @@
 package platform
 
 /*
-#cgo CFLAGS: -x objective-c -fobjc-arc -mmacosx-version-min=13.0
+#cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework AppKit -framework ApplicationServices -framework IOKit -framework Security -framework SystemConfiguration
 #include <stdlib.h>
 #include "platform_darwin.h"

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">
+  <!-- Placeholder mark: a rounded square with a dot. Each app replaces it with its own. -->
+  <rect x="2.25" y="2.25" width="13.5" height="13.5" rx="4.5" fill="none" stroke="#000" stroke-width="1.6"/>
+  <circle cx="9" cy="9" r="2.6" fill="#000"/>
+</svg>
