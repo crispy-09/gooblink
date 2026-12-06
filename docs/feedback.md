@@ -30,3 +30,16 @@ Found while building the first milestone of the new GoobLink. Nothing in the oth
 - **The computer's `status`** carries only its battery; the phone can't tell a computer that is locked or asleep from one that is away, which the proposed notification rules would want.
 - **One paired computer per phone**: pairing the new desktop app replaces the legacy app's key on the phone, so the two can't both be paired (see `docs/migration.md`). Not wrong, but it makes trying the new app side by side impossible without a second phone.
 - **Error codes** (1 not pairing, 2 not paired, 3 bad key) have no "unsupported version": a future protocol change would look like a bad key and end in "pair again".
+
+## GoobBar (found while building GoobLink's plugin; nothing changed there)
+
+- **A call can't take the bar during the 15 s pause** after the same plugin's last takeover: the cooldown applies to `high` too, so a call that rings right after a message banner waits (the plugin shows a toast at once and takes the bar when allowed). A `high` request from a first-party plugin could skip the plugin's own cooldown.
+- **SF Symbols in a `symbol` item didn't show** in the preview window (`iphone.gen3`, `phone.fill`, `key.fill` at size 16): the space was there, the picture wasn't; button symbols (`arrowshape.turn.up.left.fill`) did show. Not looked into further.
+- **The plugin is attached, not installed:** today GoobBar starts only bundled and installed plugins. GoobLink could install `GoobLink.goobplugin` into `Plugins/` (first-party, signed as `dev.goob.link.bar`), or start it itself; a word in `plugin-protocol.md` on which is preferred for an app's own plugin would settle it.
+- A plugin written in Go uses GoobKit's `mediasource` checker for the host check, which checks against the plugin's own team, not a pinned one (the same for first-party plugins), and accepts identifiers *below* an allowed one, so the plugin also checks that the peer is exactly `dev.goob.bar`. A Go SDK beside the Swift one would want the pinned-team form.
+- What the Swift SDK has that the Go plugin had to redo: the JSON-lines connection with requests and replies, answering `ping`, the hello/welcome/settings opening, the host check, reconnecting (the SDK's 0.5–4 s tries when started by the host, 10 s after a refusal), and parsing `grants`, `settings`, `takeoverEnded`.
+- The protocol document doesn't mention that a plugin's takeover gets `busy` with "again in N s" during the cooldown: the plugin reads N from the message; a field (`retryIn`) would be steadier.
+
+## GoobMessages
+
+- `GoobLink --photo` and `--dial <number>` exist now (see `docs/control.md`). `--dial` is refused (`denied`, exit 1) unless the user turns on *Let other apps start a call* in General; the phone shows its dialler.

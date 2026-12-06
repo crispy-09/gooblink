@@ -4,7 +4,7 @@ Links an Android phone and a computer over Bluetooth LE: the phone's notificatio
 
 This folder is the **new desktop GoobLink**: one Go codebase for macOS, Windows and Linux, drawn with [Wails](https://v3.wails.io) and GoobKit, that speaks **the legacy protocol unchanged**, so the phone app in `the legacy GoobLink checkout/android` works with it as it is. The legacy Mac app (`the legacy GoobLink checkout/mac`, Swift) is what the user runs every day; nothing here has replaced it yet.
 
-**Status (first milestone):** the core, the features and the app are written and tested against a **simulated phone** on macOS. **It has not been connected to the real phone**: that was off limits while the legacy app holds the link (see "Not yet tried"). Windows and Linux are **built, not run**.
+**Status (second milestone):** the core, the features, the app, screen mirroring, the command line and GoobLink's GoobBar plugin are written and tested against a **simulated phone** on macOS (the plugin also in a preview copy of GoobBar). **It has not been connected to the real phone**: that was off limits while the legacy app holds the link (see "Not yet tried"). Windows and Linux are **built, not run**.
 
 ## What is here
 
@@ -16,21 +16,27 @@ This folder is the **new desktop GoobLink**: one Go codebase for macOS, Windows 
 | `internal/ble` | Bluetooth LE central. macOS: a small CoreBluetooth shim (cgo). Windows and Linux: [tinygo bluetooth](https://github.com/tinygo-org/bluetooth) (WinRT, BlueZ). | macOS: powers on and scans (`tools/blescan`: 20 devices heard in 8 s); **never connected to anything**. Windows, Linux: **built, not run**. |
 | `internal/files` | Files both ways: the computer listens, the phone connects over Wi-Fi or a Bluetooth data channel (L2CAP), pieces sealed with a key of their own; route choice (best way, Wi-Fi only, Bluetooth only, pictures by Bluetooth); no overwriting ("photo 2.jpg"); names made safe. | Both ways over Wi-Fi (loopback) and the simulated data channel; wrong key, unknown id, cut-off file, unsafe names. |
 | `internal/heur` | Login codes, web addresses, "the same notification", "the same song". A port of `Heuristics.swift`. | The legacy test cases. |
-| `internal/core` | The features on top of the link: notifications (list, banners, dismiss, reply, buttons, open on the phone, codes, duplicates, calls), clipboard both ways, status and low battery, ring, Do Not Disturb, quiet while at the computer, locking (link down, weak signal, from the phone, the phone with the computer), music both ways and hand-over, files, the direct link, shortcuts. A port of `Bridge.swift` and its helpers. | 20 tests against the simulated phone. |
+| `internal/core` | The features on top of the link: notifications (list, banners, dismiss, reply with drafts kept while the phone is away, buttons, open on the phone, codes, duplicates, calls, ongoing ones with progress), clipboard both ways, status and low battery, ring, Do Not Disturb, quiet while at the computer, locking (link down, weak signal, from the phone, the phone with the computer), music both ways, hand-over and "carry on here" with what the phone left, files (PNGs made smaller first), the direct link and the hotspot button, the phone's screen in a window, a photo for another app, dialling for another app (off), "Send to Phone", shortcuts. A port of `Bridge.swift` and its helpers. | About 45 tests against the simulated phone. |
+| `internal/slim` | PNGs made smaller before they cross: lossless repack, or a JPEG unless the picture has transparency. | Pixels unchanged when lossless; JPEG when opaque, PNG when transparent; off. |
+| `internal/mirror` | The phone's screen, camera or one app in a window through scrcpy: finding scrcpy and adb, the command line (sharpness or smoothness without a cable), adb's devices, connect and disconnect, the scrcpy processes and why one ended. The route (cable, Wireless debugging, the phone's own network) is in `internal/core/mirror.go`. macOS; Windows and Linux planned in `tools_other.go`. | With stub `scrcpy` and `adb` programs only (never the real ones, never the phone); the route with a fake in the core tests. |
+| `internal/control` | The private control channel: a Unix socket in a 0700 folder, every connection checked as the media contract does (same user; on macOS the peer's code signed as a GoobLink id by this team). Used by the command line and the GoobBar plugin. `docs/control.md`. | Requests, events, refusals, limits; `--status` against a running server. |
+| `internal/barplugin`, `cmd/gooblinkbar` | GoobLink's GoobBar plugin (`dev.goob.link.bar`): banners by takeover (icon, title and text as the privacy settings allow, tap to open on the phone, Clear, the app's buttons, quick reply through GoobBar's `ask`), a login code with a copy button, calls at high priority with the phone's buttons, files crossing as toasts, the offer to carry on the phone's music. Checks GoobBar as exactly `dev.goob.bar` and GoobLink as exactly `dev.goob.link`. | Against a fake host and feed (12 tests); and live in a preview copy of GoobBar (`GOOBBAR_HOME`, `GOOBBAR_PREVIEW=1`) fed by the simulator: banner, quick reply sent, code copied after waiting out GoobBar's pause, call at high priority (screenshots, not committed). |
 | `internal/media` | GoobLink as a consumer of media sources (GoobKit's contract): finds the running sources, follows what they play and their queue, commands, artwork, hand-over with `playItems`. | GoobKit's server in-process; and signed, with real programs: **GoobBar's GoobTestSource** (state, queue, artwork, a hand-over it answered "none of these songs") and **GoobMusic** (connected and read its state). |
 | `internal/platform` | What differs per system (see below). | macOS: clipboard change count, idle time, front app, battery, keychain write/read/delete under a test service, Accessibility check, Wi-Fi address. Lock screen and the Wi-Fi join **not run** (they lock the screen and take the computer off its Wi-Fi). |
 | `main.go`, `tray.go`, `service.go`, `wire.go`, `frontend/` | The app: menu bar panel and window on GoobKit, the suite theme, bindings for the frontend. From GoobKit's template. | Run against the simulated phone; every pane and the panel screenshotted. |
 
 ### The app
 
-- **Menu bar panel** (macOS; the tray opens the window elsewhere): the phone's name, connection, battery and signal; a row of round, one-colour buttons with tooltips (ring, Do Not Disturb, lock the phone, send files, screenshot of the phone), each hidden or shown by its own switch in General; what plays on the phone and here, with hand-over buttons; the notifications with dismiss, reply and open-on-phone.
-- **Window:** *Phone* (the same, larger, with labelled buttons; files dropped on it go to the phone) and the settings panes General, Notifications, Media, Clipboard, Focus, Continuity, Files, Pairing, Appearance. Every feature has its own switch; numbers sit next to their stepper arrows (lock delay, signal level, low-battery level).
+- **Menu bar panel** (macOS; the tray opens the window elsewhere): the phone's name, connection, battery and signal; a row of round, one-colour buttons with tooltips (ring, Do Not Disturb, lock the phone, send files, screenshot of the phone, its screen and camera, its hotspot), each hidden or shown by its own switch; what plays on the phone and here, with hand-over buttons; the notifications with dismiss, reply and open-on-phone.
+- **Window:** *Phone* (the same, larger, with labelled buttons; files dropped on it go to the phone) and the settings panes General, Notifications, Media, Clipboard, Focus, Continuity, Files, Screen (macOS), Pairing, Appearance. Every feature has its own switch; numbers sit next to their stepper arrows (lock delay, signal level, low-battery level).
 - **Ids:** bundle id, single-instance key and keychain service `dev.goob.link`; settings in `<config folder>/dev.goob.link/settings.json`. None of them is the legacy app's, so the two can't meet.
-- **From a script** (reaches the running app): `GoobLink --ring`, `--phone-dnd on|off`, `--settings <pane>`, and `notify <title> [text]` (proposed, below).
+- **From a script** (reaches the running app over the control channel; exit 0 done, 1 not done, 2 a mistake in the command, 3 not running): `GoobLink --status [--json]`, `--login [on|off]`, `--ring`, `--phone-dnd on|off`, `--settings <pane>`, `--photo` (a photo from the phone's camera; prints the JPEG's path), `--dial <number>` (only with *Let other apps start a call* on, General; off by default) and `notify <title> [text]` (proposed, below).
+- **Send to Phone** (macOS): in the Services menu and on right-click â€º Services; files go to the phone, a link opens there, other text lands on its clipboard (its switch in Files). Windows (a SendTo shortcut, or a share target when packaged) and Linux (a desktop file and file-manager actions) are planned in `internal/platform/other.go`.
+- **While the older app runs** the new one keeps off the phone ("held") and says so; see `docs/migration.md`.
 
 Design changes from the legacy panes, and why:
 
-- *Mirroring* and *Integrations* are gone for now: scrcpy windows aren't built yet, and the integrations were LyricsBar and Goob Message, both retired from the ecosystem (GoobBar plugins replace the Touch Bar part; not written yet).
+- *Mirroring* is the *Screen* pane (macOS). *Integrations* is gone: those were LyricsBar and Goob Message, both retired from the ecosystem; GoobLink's GoobBar plugin replaces the Touch Bar part (its switch in General, what it shows in GoobBar's settings).
 - Calls moved into *Notifications* (they arrive as notifications); the Do Not Disturb shortcuts moved to *Focus*; *Continuity* is locking, pages and arrive/leave.
 - A login code is a **"Copy 123456" button on the notification** instead of a second notification: one banner per message.
 - The **phone** is a page of its own in the window, not only the panel, so a keyboard and a bigger list are there when wanted.
@@ -60,17 +66,21 @@ Designed, with the computer's half built behind a switch that is off (Settings â
 
 ### Not built yet
 
-Screen and camera mirroring (scrcpy), the Share menu and Services, the phone's photo for an app here, GoobBar plugins, `--status`, shrinking PNGs before they cross, the phone's hotspot button, Spotify routes (the Spotify source's job), carrying on with a phone queue song by song on the phone side (the phone app does that itself).
+Mirroring, Send to Phone and the media/Bluetooth layers on Windows and Linux; GoobLink starting its GoobBar plugin itself (today GoobBar or a person starts it; see `docs/feedback.md`); Spotify routes (the Spotify source's job); carrying on with a phone queue song by song on the phone side (the phone app does that itself).
 
 ### Not yet tried
 
 - **The real phone**, over the air: pairing, the session, every feature. A true over-the-air loop on this Mac alone isn't possible (a Mac can't connect to its own advertisement), and advertising the phone's service UUID here would have drawn in the legacy app. Everything above was proven against the simulated phone over a loopback radio.
 - **Notifications on screen:** the app's banners need a bundled, signed app and the user's permission; tonight's runs used the simulator's quiet notifier.
+- **scrcpy and adb for real:** only stubs ran; the real ones would reach the phone.
+- **The Services menu entry** as the system lists it: the provider was called the way the menu calls it, but the entry needs the bundled app in an Applications folder.
+- **The hotspot, the direct link and `--photo` with a real phone**, and `--dial` at all (the simulator only records it).
 - **Windows and Linux:** cross-compiled (Windows: the whole app; Linux: everything but the window, which needs the GTK headers), never run.
 
 ## Building and testing
 
-- Tests: `go test -race ./internal/...` (about 50 s); `go test -tags goobdev ./internal/media` (needs the GoobKit folder next to this one).
+- Tests: `go test -race -tags goobdev ./...` (about 2 minutes; `goobdev` because GoobKit's media server refuses development checkers otherwise; needs the GoobKit folder next to this one).
+- The GoobBar plugin in a preview copy of GoobBar (never the one on the Touch Bar): build GoobBar from a copy, run it with `GOOBBAR_HOME=<short path> GOOBBAR_PREVIEW=1`, then `GOOBBAR_SOCKET=<that>/plugins.sock GOOBLINK_RUN_DIR=<short 0700 folder> gooblinkbar` and the simulator with the same `GOOBLINK_RUN_DIR` and `GOOBLINK_SIM_DEMO=1` (a message, a login code and a call arrive later). Both programs must be signed (`scripts/sign-macos.sh --tool`, as `dev.goob.link.bar` and `dev.goob.link`). Socket paths must stay under 104 bytes. Drive it with GoobBar's debug hooks, signalling that copy's PID only.
 - System test on macOS (reads, never changes, the clipboard; writes and deletes one keychain item under `dev.goob.link.test`): `GOOBLINK_TEST_SYSTEM=1 go test -run Darwin ./internal/platform`.
 - App: `wails3 build` (production). A development build, `wails3 build EXTRA_TAGS=goobdev`, can run against the simulated phone: `GOOBLINK_SIM=1 GOOBLINK_KEYCHAIN=memory GOOBLINK_SETTINGS_DIR=<scratch> GOOB_CONFIG_DIR=<scratch> bin/GoobLink` (no Bluetooth, no system notifications, its own clipboard and screen; `GOOBLINK_PANE=<pane>` or `GOOBLINK_PANEL=1` opens at a pane or shows the panel, for screenshots).
 - Signing (needed to reach media sources): `GOOBLINK_SIGN_ID=<identity> scripts/sign-macos.sh [app] [identifier]`, or `--tool <binary> <identifier>`. `tools/mediaprobe` checks the consumer against the sources that run; `tools/blescan` checks that Bluetooth powers on and hears devices (it never connects).
@@ -85,5 +95,7 @@ Screen and camera mirroring (scrcpy), the Share menu and Services, the phone's p
 - A "Copy" button on the panel for the newest login code, not only on its banner.
 - Drag a file onto the menu bar icon to send it.
 - Show which route a file took (Wi-Fi, Bluetooth) in its notice.
-- `--status` as JSON for scripts, as the legacy app had (needs an answer channel to the second launch).
+- The panel as a place to open ten times a day: unread count on the icon, the last three notifications collapsed to one line each with a swipe to clear, "Send clipboard to phone" when the clipboard has a file or picture, the phone's screen one tap away when scrcpy is there.
+- GoobLink starting `gooblinkbar` itself when GoobBar runs and the Touch Bar switch is on, or installing it as a `.goobplugin` in GoobBar's Plugins folder.
+- Transfer progress on the bar as a progress item in a short takeover for big files, instead of toasts.
 - Read the phone's signal on Windows through WinRT's `BluetoothLEDevice` directly, outside tinygo bluetooth.

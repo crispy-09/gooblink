@@ -1,0 +1,30 @@
+# The control channel
+
+How a second launch of GoobLink (the command line) and GoobLink's GoobBar plugin talk to the running app. Code: `internal/control`, `control.go`, `bar.go`.
+
+## Transport and trust
+
+- A Unix stream socket `link.sock` in a folder only this user can open (0700; the socket 0600): macOS `~/Library/Application Support/dev.goob.link/run`, Linux `$XDG_RUNTIME_DIR/dev.goob.link`, Windows `%LOCALAPPDATA%\dev.goob.link\run`; `GOOBLINK_RUN_DIR` overrides (tests, the simulator).
+- Every connection is checked before a line is read, with GoobKit's media-source checker: the same user, and on macOS the peer's running code signed by this program's team as `dev.goob.link` (the command line) or `dev.goob.link.bar` (the plugin). A release build without a Team ID accepts no one; a `goobdev` build falls back to same-user. The clients check the server the same way (exactly `dev.goob.link`).
+- JSON, one object per line, at most 1 MiB; every message has a `type`; requests carry an `id`, replies `re`; errors are `{"type":"error","code","message"}` with the media contract's codes. At most 16 connections.
+
+## Requests
+
+| Request | Reply | Notes |
+| --- | --- | --- |
+| `status` | the link, phone, battery, Do Not Disturb, signal, notification count, what plays on each side, a transfer, start at login | `GoobLink --status [--json]` |
+| `login {on?}` | `startAtLogin` | refused in the simulator |
+| `ring`, `phoneDND {on}`, `notify {title, text}`, `settings {pane}` | `said` | `notFound` when the phone is out of reach |
+| `photo` | `path` of the JPEG | waits up to 2 minutes for the person to take it on the phone |
+| `dial {number}` | `said` | `denied` unless *Let other apps start a call* is on |
+| `subscribe {topics: ["bar"]}` | `touchBar` (the switch) | then the bar events below |
+| `bar.open`, `bar.dismiss`, `bar.copyCode` `{key}`; `bar.act {key, i}`; `bar.reply {key, text}`; `bar.takeLeft`; `bar.notNow` | `ok` | a reply that couldn't go is `notFound` ("kept as a draft") |
+
+## Bar events (topic `bar`)
+
+Sent only while the Touch Bar switch (General) is on and someone subscribes.
+
+- `notif {notif: {key, pkg, app, title, text, hidden, call, canReply, actions: [{i, title}], hasCode, code}, icon}`: a banner as it is shown on this computer. With *Hide content* on, `title`, `text` and `code` are empty and `hidden` is true; `icon` is the app's PNG in base64 (at most 256 KB).
+- `notifGone {key}`: taken down on the phone.
+- `transfer {id, name, sending, fraction, secondsLeft, done}` at each whole percent; `transfer {gone}` when none.
+- `handoff {title, artist, app}`: what the phone was playing when it went out of reach, offered for a day; `handoff {gone}`.
