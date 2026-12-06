@@ -7,6 +7,7 @@ package core
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -157,6 +158,7 @@ type Core struct {
 	media     mediaState
 	direct    directLink
 	adbAnswer chan proto.Msg
+	photos    map[string]chan photoAnswer
 }
 
 // New makes the core; Start runs it.
@@ -392,6 +394,7 @@ func (c *Core) handle(m proto.Msg) {
 		c.Say(orDefault(m.Str("why"), "The phone couldn't take a screenshot"))
 	case "photo_fail":
 		c.tr.PhotoCancelled(m.Str("id"))
+		c.photoEnded(m.Str("id"), photoAnswer{err: errors.New(orDefault(m.Str("why"), "The phone didn't take a photo"))})
 	case "lock_mac":
 		if c.cfg.Prefs.Bool("phoneCanLockMac") {
 			c.lockComputer("asked from the phone")
@@ -662,8 +665,7 @@ func (c *Core) transferDone(r files.Result) {
 			os.Remove(r.Path)
 		}
 	case r.Photo != "":
-		// A photo asked for by another app on this computer: there is none yet in the new ecosystem.
-		os.Remove(r.Path)
+		c.photoArrived(r)
 	default:
 		c.Say(r.Note)
 		if !r.Sending && r.OK {

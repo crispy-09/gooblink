@@ -45,6 +45,11 @@
     </SettingsGroup>
   {/if}
 
+  <SettingsGroup title="Other apps"
+    footer="GoobMessages' call button runs GoobLink --dial; the phone shows its dialler and the call starts there.">
+    <Toggle key="allowDial" title="Let other apps start a call on the phone" />
+  </SettingsGroup>
+
   <SettingsGroup title="Phone battery">
     <Toggle key="lowBatteryAlert" title="Warn when the phone's battery is low" />
     <SettingsRow title="Warn at">

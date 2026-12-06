@@ -28,6 +28,9 @@ func TestCommandLineRequests(t *testing.T) {
 		{[]string{"--phone-dnd"}, "", true},
 		{[]string{"notify"}, "", true},
 		{[]string{"notify", "Build done", "in", "3 min"}, "notify", false},
+		{[]string{"--photo"}, "photo", false},
+		{[]string{"--dial"}, "", true},
+		{[]string{"--dial", "+15550100"}, "dial", false},
 	} {
 		r, err := request(tc.args)
 		if (err != nil) != tc.bad || (!tc.bad && r["type"] != tc.want) {
@@ -58,6 +61,10 @@ func TestStatusAgainstARunningApp(t *testing.T) {
 				"phonePlaying": control.Msg{"title": "Song", "artist": "Band", "playing": false}}, nil
 		case "ring":
 			return nil, control.Errf("notFound", "The phone is out of reach")
+		case "photo":
+			return control.Msg{"path": "/tmp/x/Photos/1.jpg"}, nil
+		case "dial":
+			return nil, control.Errf("denied", "Starting calls from other apps is switched off (Settings › General)")
 		}
 		return control.Msg{"said": "Sent to the phone"}, nil
 	}, nil)
@@ -86,6 +93,14 @@ func TestStatusAgainstARunningApp(t *testing.T) {
 	out.Reset()
 	if code := runCommand([]string{"notify", "Hi"}, &out, &errb); code != 0 || out.String() != "Sent to the phone\n" {
 		t.Errorf("notify: %d %q", code, out.String())
+	}
+	out.Reset()
+	if code := runCommand([]string{"--photo"}, &out, &errb); code != 0 || out.String() != "/tmp/x/Photos/1.jpg\n" {
+		t.Errorf("photo: %d %q", code, out.String())
+	}
+	errb.Reset()
+	if code := runCommand([]string{"--dial", "+15550100"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "switched off") {
+		t.Errorf("dial: %d %q", code, errb.String())
 	}
 	if code := runCommand([]string{"--phone-dnd", "sideways"}, &out, &errb); code != 2 {
 		t.Errorf("bad args: %d", code)

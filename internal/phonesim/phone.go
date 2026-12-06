@@ -53,6 +53,8 @@ type Options struct {
 	ServiceGap time.Duration
 	// Root: the phone can start a network of its own (softap in root mode); without it, it says so.
 	Root bool
+	// Camera: photo_req is answered with a photo (else photo_fail).
+	Camera bool
 	// AdbPort is the phone's Wireless debugging port (0: off); IPs its IPv4 addresses, as adb_info gives them.
 	AdbPort int
 	IPs     []string
@@ -151,6 +153,7 @@ type Records struct {
 	MacSnap   proto.Msg
 	MediaCmds []proto.Msg
 	Errors    []byte // ERR codes sent
+	Photos    int
 	Softap    []proto.Msg
 }
 
@@ -915,7 +918,16 @@ func (p *Phone) handle(m proto.Msg) {
 	case "dial":
 		p.rec.Dials = append(p.rec.Dials, m.Str("number")) // recorded only: the simulator never calls
 	case "photo_req":
-		p.sendMsg(proto.M("photo_fail", "id", m.Str("id"), "why", "This phone has no camera"))
+		p.rec.Photos++
+		if !p.opt.Camera {
+			p.sendMsg(proto.M("photo_fail", "id", m.Str("id"), "why", "This phone has no camera"))
+			break
+		}
+		// The person takes the picture; it comes back as a file tagged with the request.
+		data := append([]byte{0xff, 0xd8, 0xff, 0xe0}, []byte("simulated photo")...)
+		fid := strings.ToUpper(fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", proto.Random(4), proto.Random(2), proto.Random(2), proto.Random(2), proto.Random(6)))
+		p.outgoing[fid] = &outgoing{name: "IMG_0001.jpg", data: data, tag: m.Str("id")}
+		p.sendMsg(proto.M("file_req", "id", fid, "name", "IMG_0001.jpg", "size", len(data), "mime", "image/jpeg", "tag", m.Str("id")))
 	case "shot_req":
 		p.sendMsg(proto.M("shot_fail", "why", "Taking a screenshot needs root on the phone"))
 	case "ring":

@@ -28,7 +28,7 @@ var Defaults = map[string]any{
 	"receiveFiles": true, "openLinks": true, "directLink": true, "imageShrink": "lossless", "sendToPhone": true, "transferRoute": "auto", "imageRoute": "bluetooth",
 	"transferNotif": false, "transferPanel": true,
 	// panel buttons
-	"menuRing": true, "menuDND": true, "menuLock": true, "menuFiles": true, "menuScreenshot": true, "menuHotspot": false, "touchBar": true, "menuScreen": true, "mirror": true, "mirrorQuality": "balanced", "menuMusic": true,
+	"menuRing": true, "menuDND": true, "menuLock": true, "menuFiles": true, "menuScreenshot": true, "menuHotspot": false, "touchBar": true, "allowDial": false, "menuScreen": true, "mirror": true, "mirrorQuality": "balanced", "menuMusic": true,
 	// remembered
 	"phoneName": "",
 }

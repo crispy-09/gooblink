@@ -1086,3 +1086,47 @@ func TestShowPhoneRoutes(t *testing.T) {
 	r.c.ShowPhone("screen", "", "")
 	r.wait(t, "told why", func() bool { return strings.Contains(r.c.Snapshot().Notice, "No direct link") })
 }
+
+// A photo from the phone's camera for another app (--photo): it arrives tagged with the request and is kept in
+// the app's Photos folder; a phone without a camera says why.
+func TestTakePhoto(t *testing.T) {
+	r := newRigWith(t, nil, phonesim.Options{Silence: 10 * time.Second, Camera: true}, nil)
+	r.wait(t, "ready", func() bool { return r.c.Link().Ready() })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	path, err := r.c.TakePhoto(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.HasSuffix(path, ".jpg") || filepath.Base(filepath.Dir(path)) != "Photos" || len(b) < 4 || b[0] != 0xff {
+		t.Fatalf("%s %q", path, b)
+	}
+	r2 := newRig(t, nil)
+	r2.wait(t, "ready", func() bool { return r2.c.Link().Ready() })
+	if _, err := r2.c.TakePhoto(ctx); err == nil || !strings.Contains(err.Error(), "no camera") {
+		t.Fatal(err)
+	}
+}
+
+// Dialling for another app (--dial) is off unless switched on; the simulator only records the request (it never
+// calls anyone), and a number is checked first.
+func TestDialBehindItsSwitch(t *testing.T) {
+	r := newRig(t, nil)
+	r.wait(t, "ready", func() bool { return r.c.Link().Ready() })
+	if err := r.c.Dial("+1 555 0100"); err != core.ErrDialOff {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if d := r.phone.Rec().Dials; len(d) != 0 {
+		t.Fatal("dialled with the switch off:", d)
+	}
+	r.prefs.Set("allowDial", true)
+	if err := r.c.Dial("call me; rm"); err == nil {
+		t.Fatal("not a number, accepted")
+	}
+	if err := r.c.Dial("+1 (555) 010-0"); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t, "recorded", func() bool { d := r.phone.Rec().Dials; return len(d) == 1 && d[0] == "+15550100" })
+}

@@ -6,6 +6,8 @@ package main
 //	GoobLink --status [--json]          the link, the phone's battery, Do Not Disturb, what plays, a transfer
 //	GoobLink --login [on|off]           start at login (no argument: say whether it does)
 //	GoobLink --ring | --phone-dnd on|off | --settings [pane] | notify <title> [text]
+//	GoobLink --photo                    a photo from the phone's camera: prints the JPEG's path (2 minutes at most)
+//	GoobLink --dial <number>            the phone calls the number (off unless Settings › General allows it)
 
 import (
 	"context"
@@ -24,7 +26,7 @@ import (
 
 func isCommand(a string) bool {
 	switch a {
-	case "notify", "--ring", "--phone-dnd", "--settings", "--status", "--login":
+	case "notify", "--ring", "--phone-dnd", "--settings", "--status", "--login", "--photo", "--dial":
 		return true
 	}
 	return false
@@ -58,6 +60,13 @@ func request(args []string) (control.Msg, error) {
 		return control.Msg{"type": "login", "on": on}, err
 	case "--ring":
 		return control.Msg{"type": "ring"}, nil
+	case "--photo":
+		return control.Msg{"type": "photo"}, nil
+	case "--dial":
+		if strings.TrimSpace(arg(1)) == "" {
+			return nil, fmt.Errorf("--dial needs a number")
+		}
+		return control.Msg{"type": "dial", "number": arg(1)}, nil
 	case "--phone-dnd":
 		on, err := onOff(arg(1))
 		return control.Msg{"type": "phoneDND", "on": on}, err
@@ -95,7 +104,14 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 		return 3
 	}
 	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	wait := 10 * time.Second
+	switch req["type"] {
+	case "photo":
+		wait = 125 * time.Second // the person takes the picture on the phone
+	case "dial":
+		wait = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	r, err := c.Request(ctx, req)
 	if err != nil {
@@ -116,6 +132,8 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if req["type"] == "status" {
 		fmt.Fprint(stdout, statusText(r))
+	} else if p, _ := r["path"].(string); p != "" {
+		fmt.Fprintln(stdout, p)
 	} else if s, _ := r["said"].(string); s != "" {
 		fmt.Fprintln(stdout, s)
 	}
@@ -291,6 +309,23 @@ func (h *controlHandler) handle(m control.Msg, sub func([]string)) (control.Msg,
 		}
 		c.SetPhoneDND(on)
 		return control.Msg{"said": "Do Not Disturb on the phone " + map[bool]string{true: "on", false: "off"}[on]}, nil
+	case "photo":
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		path, err := c.TakePhoto(ctx)
+		if err != nil {
+			return nil, control.Errf("notFound", "%s", err.Error())
+		}
+		return control.Msg{"path": path}, nil
+	case "dial":
+		if err := c.Dial(str("number")); err != nil {
+			code := "notFound"
+			if err == core.ErrDialOff {
+				code = "denied"
+			}
+			return nil, control.Errf(code, "%s", err.Error())
+		}
+		return control.Msg{"said": "The phone is calling"}, nil
 	case "notify":
 		if str("title") == "" {
 			return nil, control.Errf("invalid", "A notification needs a title")
