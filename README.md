@@ -20,6 +20,8 @@ Links an Android phone and a computer over Bluetooth LE: notifications, music bo
 - **Touch Bar pieces become GoobBar plugins** (notifications, transfer progress), no longer messages to LyricsBar.
 - **Music goes through media sources** (contract in the root README): GoobLink shows on the phone, and hands over, whichever source is chosen. That replaces today's mix of `media-control`, LyricsBar's own reports and LyricsBar-held Spotify calls. Spotify hand-over becomes the Spotify source's job; GoobLink itself holds no Spotify login. That source is written last of all, so the new GoobLink hands over GoobMusic only until then (today's app keeps its Spotify routes meanwhile).
 - **The phone app stays** as it is, restyled to GoobKit's token sheet.
+- **Notifications go both ways.** Today only the phone's notifications show on the computer. The new GoobLink also shows the computer's notifications on the phone, and each side can dismiss the other's. One notification must never show twice: an app that is on both devices (a chat that notifies on the phone and the computer) is matched and shown once, on the device in use, and a notification mirrored to the other side is never mirrored back.
+- **A command to notify the phone** (`gooblink notify "text"`), so scripts and other tools on the computer can reach the phone.
 
 ## What is tied to macOS today (each needs an answer per system)
 
