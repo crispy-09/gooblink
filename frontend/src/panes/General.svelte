@@ -38,6 +38,13 @@
     <Toggle key="menuMusic" title="What's playing" />
   </SettingsGroup>
 
+  {#if mac}
+    <SettingsGroup title="Touch Bar"
+      footer="With GoobBar running, GoobLink's plugin shows the phone's notifications (with a quick reply and the app's buttons), login codes to copy, calls, files crossing and the offer to carry on the phone's music here. What it shows and for how long is set in GoobBar's settings, under GoobLink.">
+      <Toggle key="touchBar" title="Show on the Touch Bar" />
+    </SettingsGroup>
+  {/if}
+
   <SettingsGroup title="Phone battery">
     <Toggle key="lowBatteryAlert" title="Warn when the phone's battery is low" />
     <SettingsRow title="Warn at">

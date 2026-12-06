@@ -158,6 +158,7 @@ func start(app *application.App, settings *Settings, ns *notifications.Notificat
 	cfg.Media = svc.sources
 	svc.banners = cfg.Banners
 	svc.app = app
+	cfg.Announce = func(a core.Announcement) { svc.bar.announce(a) }
 	c := core.New(cfg)
 	svc.core = c
 	settings.onChange = c.SettingChanged

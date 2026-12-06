@@ -111,9 +111,11 @@ func main() {
 	})
 
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		svc.bar = newBarFeed(svc, settings)
 		go start(app, settings, ns, svc)
-		h := &controlHandler{svc: svc, settings: settings, main: mainWindow, bar: newBarFeed(svc)}
-		if srv, err := control.Listen(control.Folder(appID), controlChecker(), []string{appID}, h.handle, func(s string) { log.Print(s) }); err != nil {
+		h := &controlHandler{svc: svc, settings: settings, main: mainWindow, bar: svc.bar}
+		// The command line (this app's own id) and GoobLink's GoobBar plugin.
+		if srv, err := control.Listen(control.Folder(appID), controlChecker(), []string{appID, barPluginID}, h.handle, func(s string) { log.Print(s) }); err != nil {
 			log.Printf("control channel: %v", err)
 		} else {
 			h.bar.srv = srv

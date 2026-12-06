@@ -64,6 +64,9 @@ type Config struct {
 	Banners   platform.Banners
 	WiFi      platform.WiFi
 	Mirror    Mirrorer // nil: no phone screen in a window
+	// Announce, when set, gets each banner as it is shown, and its going (GoobLink's GoobBar plugin). Called
+	// outside the core's lock; it must not block.
+	Announce func(Announcement)
 	// Held says why GoobLink must keep off the phone now ("" when it needn't): the legacy app running.
 	Held  func() string
 	Media MediaSource // nil: no music on the computer

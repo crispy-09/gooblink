@@ -128,6 +128,51 @@ func (c *Core) postNotif(n Notif, sound bool) {
 	if err := c.cfg.Notifier.Post(note); err != nil {
 		c.cfg.Log("couldn't show a notification: " + err.Error())
 	}
+	if c.cfg.Announce != nil {
+		a := Announcement{Key: n.Key, Pkg: n.Pkg, App: n.App, Title: n.Title, Text: n.Text, Call: n.Call, CanReply: n.CanReply,
+			Actions: n.Actions, Icon: note.Icon}
+		if code := heur.OneTimeCode(n.Title + " " + n.Text); code != "" && p.Bool("showCodes") {
+			a.HasCode, a.Code = true, code
+		}
+		if p.Bool("hideContent") {
+			a.Title, a.Text, a.Code, a.Hidden = "", "", "", true // the app's name only; a code can still be copied
+		}
+		c.cfg.Announce(a)
+	}
+}
+
+// Announcement is a banner for another display (GoobLink's GoobBar plugin), with the privacy settings applied.
+type Announcement struct {
+	Key      string   `json:"key"`
+	Pkg      string   `json:"pkg"`
+	App      string   `json:"app"`
+	Title    string   `json:"title"`
+	Text     string   `json:"text"`
+	Hidden   bool     `json:"hidden,omitempty"` // content hidden (Settings › Notifications): only the app is named
+	Call     bool     `json:"call,omitempty"`
+	CanReply bool     `json:"canReply,omitempty"`
+	Actions  []Action `json:"actions,omitempty"`
+	HasCode  bool     `json:"hasCode,omitempty"` // a login code, copied with CopyCode
+	Code     string   `json:"code,omitempty"`    // the code itself, unless content is hidden
+	Icon     string   `json:"-"`                 // the app's icon file (PNG)
+	Gone     bool     `json:"gone,omitempty"`    // taken down on the phone
+}
+
+// CopyCode puts a notification's login code on this computer's clipboard.
+func (c *Core) CopyCode(key string) bool {
+	c.mu.Lock()
+	code := ""
+	for _, n := range c.s.Notifs {
+		if n.Key == key {
+			code = heur.OneTimeCode(n.Title + " " + n.Text)
+		}
+	}
+	c.mu.Unlock()
+	if code == "" {
+		return false
+	}
+	c.setClipboard(code)
+	return true
 }
 
 func (c *Core) notifGone(key string) {
@@ -149,6 +194,9 @@ func (c *Core) notifGone(key string) {
 	}
 	if c.cfg.Prefs.Bool("syncDismiss") {
 		c.cfg.Notifier.Remove(noticeID(key))
+	}
+	if c.cfg.Announce != nil {
+		c.cfg.Announce(Announcement{Key: key, Gone: true})
 	}
 	if callEnded {
 		c.callMaybeOver()
@@ -260,17 +308,7 @@ func (c *Core) Respond(id, action, text string) {
 	case action == "reply":
 		c.Reply(key, text)
 	case action == copyCodeHidden:
-		c.mu.Lock()
-		code := ""
-		for _, n := range c.s.Notifs {
-			if n.Key == key {
-				code = heur.OneTimeCode(n.Title + " " + n.Text)
-			}
-		}
-		c.mu.Unlock()
-		if code != "" {
-			c.setClipboard(code)
-		}
+		c.CopyCode(key)
 	case strings.HasPrefix(action, "Copy "):
 		if code := strings.TrimPrefix(action, "Copy "); code != "" {
 			c.setClipboard(code)

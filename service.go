@@ -19,6 +19,7 @@ type Link struct {
 	core    *core.Core
 	sources *media.Sources
 	banners platform.Banners
+	bar     *barFeed
 
 	mu      sync.Mutex
 	pending bool
@@ -37,7 +38,9 @@ func (l *Link) changed() {
 		l.mu.Lock()
 		l.pending = false
 		l.mu.Unlock()
-		l.app.Event.Emit("link:changed", l.Snapshot())
+		v := l.Snapshot()
+		l.app.Event.Emit("link:changed", v)
+		l.bar.snapshot(v.Snapshot)
 	})
 }
 
