@@ -130,7 +130,9 @@ type mediaState struct {
 	handoffAsked time.Time
 	snapKey      string
 	snapGen      int
-	moving       string // a title asked of the phone's player; the computer pauses once it plays
+	pauseSent    time.Time     // when a hand-over's pause went to the phone, until the phone says it paused
+	phoneDelay   time.Duration // about how long a message takes to reach the phone: half of that round trip
+	moving       string        // a title asked of the phone's player; the computer pauses once it plays
 	movingUntil  time.Time
 }
 
@@ -423,6 +425,10 @@ func (c *Core) phoneMedia(m proto.Msg) {
 			go c.send(proto.M("art_req", "hash", pm.ArtHash))
 		}
 	}
+	if !c.media.pauseSent.IsZero() && !pm.Playing {
+		c.media.phoneDelay = min(400*time.Millisecond, max(40*time.Millisecond, time.Since(c.media.pauseSent)/2))
+		c.media.pauseSent = time.Time{}
+	}
 	c.s.PhoneMedia = pm
 	pmCopy := *pm
 	c.media.left = &pmCopy
@@ -477,7 +483,7 @@ func (c *Core) phoneCommand(m proto.Msg) {
 		// The phone hands its music over (its own button, or the hand-over it was asked for).
 		pm := PhoneMedia{Title: m.Str("title"), Artist: m.Str("artist"), Album: m.Str("album"),
 			Position: float64(m.Int("pos", 0)) / 1000, At: time.Now(), Playing: m.Bool("playing", true), Rate: 1}
-		c.playHere(pm, queueItems(m.List("queue")))
+		c.playHere(pm, queueItems(m.List("queue")), !pm.Playing)
 		return
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -560,17 +566,46 @@ func (c *Core) takeFromPhone(queue []QueueItem, exposed bool) {
 	if !exposed && len(queue) == 0 {
 		c.Say("Looking for " + pm.Title + "… (" + pm.App + " keeps its queue to itself)")
 	}
-	if c.playHere(pm, queue) {
-		c.PhoneCommand("pause", 0, "")
+	if !pm.Playing {
+		c.playHere(pm, queue, true)
+		return
+	}
+	// Playing: the song is made ready here, paused, and only then do the two change places, so the phone stops
+	// as this computer starts rather than both sounding while the song is looked up and opened.
+	id, same := c.playHere(pm, queue, true)
+	if id == "" {
+		return
+	}
+	c.mu.Lock()
+	wait := c.media.phoneDelay
+	if wait <= 0 {
+		wait = 120 * time.Millisecond
+	}
+	if c.s.PhoneMedia != nil && heur.SameSong(c.s.PhoneMedia.Title, pm.Title) {
+		pm = *c.s.PhoneMedia // the newest position the phone told
+	}
+	c.media.pauseSent = time.Now()
+	c.mu.Unlock()
+	c.PhoneCommand("pause", 0, "")
+	time.Sleep(wait) // about when the pause reaches the phone
+	if same {
+		if err := c.cfg.Media.Command(id, "seek", pm.now()); err != nil {
+			c.cfg.Log("a music command failed: " + err.Error())
+		}
+	}
+	if err := c.cfg.Media.Command(id, "play", 0); err != nil {
+		c.cfg.Log("a music command failed: " + err.Error())
 	}
 }
 
-// playHere starts the phone's song (and what was up next) on a source here, from where the phone would be now.
-func (c *Core) playHere(pm PhoneMedia, queue []QueueItem) bool {
+// playHere opens the phone's song (and what was up next) on a source here, from where the phone would be now,
+// playing or paused. It returns the source's id ("" when it couldn't) and whether the song opened is the one the
+// phone plays (not the next one).
+func (c *Core) playHere(pm PhoneMedia, queue []QueueItem, paused bool) (string, bool) {
 	t, ok := c.handOverTarget()
 	if !ok {
 		c.Say("Moving music here needs a player that takes it, such as GoobMusic")
-		return false
+		return "", false
 	}
 	items := append([]QueueItem{{Title: pm.Title, Artist: pm.Artist, Album: pm.Album, Duration: pm.Duration}}, queue...)
 	if len(items) > 200 {
@@ -583,12 +618,12 @@ func (c *Core) playHere(pm PhoneMedia, queue []QueueItem) bool {
 		start, pos = 1, 0
 	}
 	c.Say("Looking for " + items[start].Title + "…")
-	if err := c.cfg.Media.PlayItems(t.ID, items, start, pos, !pm.Playing); err != nil {
+	if err := c.cfg.Media.PlayItems(t.ID, items, start, pos, paused); err != nil {
 		c.Say(t.Name + " couldn't play it: " + err.Error())
-		return false
+		return "", false
 	}
 	c.Say("Playing on this computer in " + t.Name)
-	return true
+	return t.ID, start == 0
 }
 
 // MoveToPhone carries on on the phone with what plays here: the phone's player is asked for the song by name,
@@ -666,7 +701,7 @@ func (c *Core) TakeLeftBehind() {
 		c.Say("Nothing was playing on the phone")
 		return
 	}
-	if c.playHere(*left, queue) {
+	if id, _ := c.playHere(*left, queue, !left.Playing); id != "" {
 		c.mu.Lock()
 		if c.media.left == left {
 			c.media.left = nil

@@ -70,7 +70,7 @@ Mirroring, Send to Phone and the media/Bluetooth layers on Windows and Linux; Go
 
 ### Not yet tried
 
-- **The real phone**, over the air: pairing, the session, every feature. A true over-the-air loop on this Mac alone isn't possible (a Mac can't connect to its own advertisement), and advertising the phone's service UUID here would have drawn in the legacy app. Everything above was proven against the simulated phone over a loopback radio.
+- **The real phone** (the user's, with the legacy phone app): pairing, the session, a notification arriving, Do Not Disturb both states, what plays on both sides with covers and hand-over both ways were seen working. Not yet by hand: dismiss, reply, clipboard, files, ring, lock, screenshot.
 - **Notifications on screen:** the app's banners need a bundled, signed app and the user's permission; tonight's runs used the simulator's quiet notifier.
 - **scrcpy and adb for real:** only stubs ran; the real ones would reach the phone.
 - **The Services menu entry** as the system lists it: the provider was called the way the menu calls it, but the entry needs the bundled app in an Applications folder.
@@ -87,6 +87,7 @@ Mirroring, Send to Phone and the media/Bluetooth layers on Windows and Linux; Go
 
 ## Quirks
 
+- **Hand-over timing.** Moving music to this computer: the song is opened here paused, then the phone is told to pause and this computer starts about when that message arrives (half the round trip measured at the last hand-over, 120 ms the first time), from the phone's position at that moment. Moving music to the phone: this computer pauses when the phone reports that it plays, so the two overlap for as long as that report takes to arrive; closing that needs the phone's app to start at an agreed moment.
 - The media sources' list of consumers names `dev.gooblink.mac`. GoobKit's Go check also accepts identifiers below it (`dev.gooblink.mac.next` reached GoobMusic), but GoobBar's Swift check accepts only exact ones, so GoobTestSource needs `dev.gooblink.mac` itself. See `docs/feedback.md`.
 - On Windows and Linux the connected phone's signal can't be read through tinygo bluetooth, so locking by signal strength is macOS only; locking when the link drops works everywhere.
 
