@@ -6,3 +6,5 @@ frontend/bindings/
 build/darwin/Assets.car
 .task
 .wails
+/gooblink
+/GoobLink
