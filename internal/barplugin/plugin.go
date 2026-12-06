@@ -404,7 +404,8 @@ func (p *Plugin) items(b *banner, pkg string) []Msg {
 		items = append(items, pill(fmt.Sprintf("act-%d", a.i), a.title))
 	}
 	if b.kind != "call" {
-		items = append(items, Msg{"kind": "button", "id": "dismiss", "symbol": "xmark", "width": 40})
+		// GoobBar draws its own ✕ (it only closes the banner); this one clears the notification on the phone.
+		items = append(items, pill("dismiss", "Clear"))
 	}
 	return items
 }
