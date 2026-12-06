@@ -45,7 +45,9 @@ type Error struct{ Code, Message string }
 func (e *Error) Error() string { return e.Message }
 
 // Errf makes an *Error.
-func Errf(code, format string, a ...any) error { return &Error{Code: code, Message: fmt.Sprintf(format, a...)} }
+func Errf(code, format string, a ...any) error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, a...)}
+}
 
 // Server is the running app's end.
 type Server struct {

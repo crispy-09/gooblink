@@ -85,7 +85,7 @@ type Notif struct {
 	Actions  []Action `json:"actions"`
 	Live     bool     `json:"live"`
 	Progress int      `json:"progress"`
-	Icon     string   `json:"icon,omitempty"` // data: URL of the app's icon, when known
+	Icon     string   `json:"icon,omitempty"`  // data: URL of the app's icon, when known
 	Draft    string   `json:"draft,omitempty"` // a reply that couldn't be sent while the phone was out of reach
 }
 

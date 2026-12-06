@@ -66,17 +66,18 @@ func (l *Link) Unpair()         { l.core.Link().Unpair() }
 
 // ---- the phone ----
 
-func (l *Link) Ring(on bool)           { l.core.Ring(on) }
-func (l *Link) SetPhoneDND(on bool)    { l.core.SetPhoneDND(on) }
-func (l *Link) SilenceCall()           { l.core.SilenceCall() }
-func (l *Link) LockPhone()             { l.core.LockPhone() }
-func (l *Link) ScreenshotPhone()       { l.core.ScreenshotPhone() }
-func (l *Link) SendLink(url string)    { l.core.SendLink(url) }
-func (l *Link) Dismiss(key string)     { l.core.Dismiss(key) }
+func (l *Link) Ring(on bool)        { l.core.Ring(on) }
+func (l *Link) SetPhoneDND(on bool) { l.core.SetPhoneDND(on) }
+func (l *Link) SilenceCall()        { l.core.SilenceCall() }
+func (l *Link) LockPhone()          { l.core.LockPhone() }
+func (l *Link) ScreenshotPhone()    { l.core.ScreenshotPhone() }
+func (l *Link) SendLink(url string) { l.core.SendLink(url) }
+func (l *Link) Dismiss(key string)  { l.core.Dismiss(key) }
+
 // Reply answers a notification; false when the phone is out of reach (the text is kept as a draft).
 func (l *Link) Reply(key, text string) bool { return l.core.Reply(key, text) }
-func (l *Link) Act(key string, i int)  { l.core.Act(key, i) }
-func (l *Link) OpenOnPhone(key string) { l.core.OpenOnPhone(key) }
+func (l *Link) Act(key string, i int)       { l.core.Act(key, i) }
+func (l *Link) OpenOnPhone(key string)      { l.core.OpenOnPhone(key) }
 
 // AskBanners opens the system's request for reading other apps' banners (macOS: Accessibility).
 func (l *Link) AskBanners() {
