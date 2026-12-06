@@ -44,6 +44,19 @@ func simulate(cfg *core.Config) bool {
 			"album", "Sample Album", "dur", 214000, "pos", 83000, "playing", true, "rate", 1.0, "art", "", "search", true, "queue", true,
 			"sessions", []any{map[string]any{"pkg": "dev.example.player", "app": "Player", "playing": true}}))
 		log.Print("simulated phone ready")
+		if os.Getenv("GOOBLINK_SIM_DEMO") == "1" {
+			// News arriving later, for trying the Touch Bar plugin and the banners: a message, a login code, a call.
+			go func() {
+				time.Sleep(10 * time.Second)
+				phone.Post(phonesim.Notif{Key: "d1", Pkg: "dev.example.chat", App: "Chat", Title: "Alex", Text: "Lunch at one?", CanReply: true, Actions: []string{"Mark as read"}})
+				time.Sleep(15 * time.Second)
+				phone.Post(phonesim.Notif{Key: "d2", Pkg: "dev.example.bank", App: "Bank", Title: "Bank", Text: "Your sign-in code is 731904"})
+				time.Sleep(25 * time.Second)
+				phone.Post(phonesim.Notif{Key: "d3", Pkg: "dev.example.dialer", App: "Phone", Title: "Alex", Text: "Incoming call", Call: true, Actions: []string{"Answer", "Decline"}})
+				time.Sleep(20 * time.Second)
+				phone.Remove("d3")
+			}()
+		}
 		seen := 0
 		for range time.Tick(500 * time.Millisecond) {
 			if n := len(phone.Received("mnotif")); n != seen {

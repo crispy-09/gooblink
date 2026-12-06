@@ -69,6 +69,7 @@ type Plugin struct {
 	set     settings
 	grants  map[string]bool
 	cur     *banner
+	waiting *banner // a call or code to show once GoobBar lets the bar be taken again
 	gen     int
 	toastAt time.Time
 	icons   map[string]string // pkg → base64 PNG, the latest from GoobLink
@@ -209,6 +210,9 @@ func (p *Plugin) fromLink(m Msg) {
 		}
 		p.show(b, pkg)
 	case "notifGone":
+		if p.waiting != nil && p.waiting.key == str(m, "key") {
+			p.waiting = nil
+		}
 		if p.cur != nil && p.cur.key == str(m, "key") && p.cur.kind != "handoff" {
 			p.release()
 		}
@@ -269,6 +273,9 @@ func (p *Plugin) show(b *banner, pkg string) {
 	}
 	p.gen++
 	b.gen, b.pkg = p.gen, pkg
+	if p.waiting == b {
+		p.waiting = nil
+	}
 	p.cur = b
 	items := p.items(b, pkg)
 	seconds, priority := float64(p.set.seconds), "normal"
@@ -278,7 +285,7 @@ func (p *Plugin) show(b *banner, pkg string) {
 	case "handoff":
 		seconds = 20
 	case "call":
-		seconds, priority = 30, "high"
+		seconds, priority = 120, "high" // GoobBar's longest; a call rings for less
 	}
 	icon := p.icons[pkg]
 	bar, gen := p.bar, b.gen
@@ -293,25 +300,60 @@ func (p *Plugin) show(b *banner, pkg string) {
 		bar.Send(Msg{"type": "render", "items": items})
 		_, err := bar.Request(ctx, Msg{"type": "takeover", "seconds": seconds, "priority": priority})
 		if err != nil {
+			p.log("the bar wasn't given: " + err.Error())
+			wait := againIn(err)
 			p.post(func() {
 				if p.cur != nil && p.cur.gen == gen {
 					p.cur = nil
-					p.toast(oneLine(b), "", 4, false) // another plugin holds the bar
+					p.toast(oneLine(b), "", 4, false) // another plugin holds the bar, or it is too soon
+					// A call or a code is worth the bar once GoobBar allows it again, if it is still there.
+					if (b.kind == "call" || b.kind == "code") && wait > 0 && wait <= 20*time.Second {
+						p.waiting = b
+						time.AfterFunc(wait+200*time.Millisecond, func() {
+							p.post(func() {
+								if p.waiting == b && p.cur == nil {
+									p.waiting = nil
+									p.show(b, b.pkg)
+								}
+							})
+						})
+					}
 				}
 			})
 		}
 	}()
 }
 
+// oneLine is a banner as a toast: the app, the title and the start of the text.
 func oneLine(b *banner) string {
+	if b.kind == "handoff" {
+		return b.title + " " + b.text
+	}
 	s := b.app
-	if b.title != "" {
+	if b.title != "" && b.title != b.app {
 		s = strings.TrimPrefix(s+": "+b.title, ": ")
 	}
-	if b.kind == "handoff" {
-		s = b.title + " " + b.text
+	if b.code != "" {
+		return s + " · code " + b.code
+	}
+	if b.text != "" {
+		s += " · " + b.text
+	}
+	if r := []rune(s); len(r) > 90 {
+		s = string(r[:89]) + "…"
 	}
 	return s
+}
+
+// againIn reads GoobBar's "again in N s" (the pause it makes a plugin take between two takeovers).
+func againIn(err error) time.Duration {
+	var n int
+	if e, ok := err.(*RemoteError); ok {
+		if i := strings.Index(e.Message, "again in "); i >= 0 {
+			fmt.Sscanf(e.Message[i:], "again in %d s", &n)
+		}
+	}
+	return time.Duration(n) * time.Second
 }
 
 func (p *Plugin) items(b *banner, pkg string) []Msg {
@@ -321,7 +363,7 @@ func (p *Plugin) items(b *banner, pkg string) []Msg {
 	} else {
 		sym := map[string]string{"call": "phone.fill", "handoff": "iphone.and.arrow.forward", "code": "key.fill"}[b.kind]
 		if sym == "" {
-			sym = "iphone"
+			sym = "iphone.gen3"
 		}
 		items = append(items, Msg{"kind": "symbol", "id": "icon", "name": sym, "size": 16})
 	}
@@ -368,6 +410,9 @@ func (p *Plugin) items(b *banner, pkg string) []Msg {
 }
 
 func (p *Plugin) release() {
+	if p.cur != nil {
+		p.log("giving the bar back")
+	}
 	p.cur = nil
 	p.bar.Send(Msg{"type": "release"})
 }
@@ -438,6 +483,7 @@ func (p *Plugin) fromBar(m Msg) {
 		}
 		p.grants = g
 	case "takeoverEnded":
+		p.log("the bar was given back: " + str(m, "reason"))
 		if p.cur != nil && p.cur.kind == "call" && str(m, "reason") == "timeout" {
 			p.show(p.cur, p.cur.pkg) // still ringing: keep the bar
 			return

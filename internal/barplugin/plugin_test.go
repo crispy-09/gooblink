@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -297,7 +298,7 @@ func TestSettingsAndBusyBar(t *testing.T) {
 		return nil
 	}, nil)
 	l.send(Msg{"type": "notif", "notif": Msg{"key": "k1", "pkg": "p", "app": "Chat", "title": "Sam", "text": "Hi"}})
-	h.find("toast", func(m Msg) bool { return m["text"] == "Chat: Sam" })
+	h.find("toast", func(m Msg) bool { return m["text"] == "Chat: Sam · Hi" })
 	busy = false
 	h.send(Msg{"type": "settings", "values": Msg{"notifs": false, "seconds": "12"}})
 	time.Sleep(50 * time.Millisecond)
@@ -346,4 +347,33 @@ func TestPing(t *testing.T) {
 	h, _, _ := start(t, nil, nil)
 	h.send(Msg{"type": "ping", "id": 99})
 	h.find("ok", func(m Msg) bool { return m["re"] == 99.0 })
+}
+
+// GoobBar makes a plugin wait 15 s between two takeovers: a login code (or a call) that comes meanwhile is a toast
+// at once, and takes the bar when it may, if it is still there.
+func TestCodeWaitsOutTheCooldown(t *testing.T) {
+	var cool atomic.Bool
+	cool.Store(true)
+	h, l, _ := start(t, func(m Msg) Msg {
+		if m["type"] == "takeover" && cool.Swap(false) {
+			return Msg{"type": "error", "code": "busy", "message": "It had the bar a moment ago; again in 1 s"}
+		}
+		return nil
+	}, nil)
+	l.send(Msg{"type": "notif", "notif": Msg{"key": "c1", "pkg": "p", "app": "Bank", "title": "Bank", "text": "Your code is 482913", "hasCode": true, "code": "482913"}})
+	h.find("toast", func(m Msg) bool { return m["text"] == "Bank · code 482913" })
+	time.Sleep(1500 * time.Millisecond)
+	if h.count("takeover") != 2 {
+		t.Fatal("the code didn't take the bar once it could")
+	}
+	// One that went meanwhile isn't shown.
+	cool.Store(true)
+	h.reset()
+	l.send(Msg{"type": "notif", "notif": Msg{"key": "c2", "pkg": "p", "app": "Bank", "hasCode": true, "code": "1111"}})
+	h.find("toast", nil)
+	l.send(Msg{"type": "notifGone", "key": "c2"})
+	time.Sleep(1500 * time.Millisecond)
+	if h.count("takeover") != 1 {
+		t.Fatal("a code that went was shown")
+	}
 }
