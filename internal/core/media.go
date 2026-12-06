@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"gooblink/internal/link"
 	"time"
 
 	"gooblink/internal/heur"
@@ -587,6 +588,19 @@ func (c *Core) MoveToPhone() {
 	})
 }
 
+// leftBehind is what the phone was playing when it went out of reach, offered for a day while it stays away.
+// Called with c.mu held.
+func (c *Core) leftBehind() *PhoneMedia {
+	l := c.media.left
+	if l == nil || c.s.Link.Phase == link.PhaseReady || l.Title == "" || !c.cfg.Prefs.Bool("handoff") ||
+		!c.cfg.Prefs.Bool("offerLeftBehind") || time.Since(l.At) > 24*time.Hour {
+		return nil
+	}
+	cp := *l
+	cp.Sessions = nil
+	return &cp
+}
+
 // TakeLeftBehind carries on here with what the phone played when it was last heard.
 func (c *Core) TakeLeftBehind() {
 	if !c.canHandOff() {
@@ -599,7 +613,14 @@ func (c *Core) TakeLeftBehind() {
 		c.Say("Nothing was playing on the phone")
 		return
 	}
-	c.playHere(*left, queue)
+	if c.playHere(*left, queue) {
+		c.mu.Lock()
+		if c.media.left == left {
+			c.media.left = nil
+		}
+		c.mu.Unlock()
+		c.changed()
+	}
 }
 
 // ---- what the phone carries on with while this computer sleeps ----

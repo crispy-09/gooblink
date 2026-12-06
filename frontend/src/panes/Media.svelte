@@ -1,8 +1,9 @@
 <script>
-  import { SettingsPane, SettingsGroup, SettingsRow, Picker, Notice } from '@goobkit/ui'
+  import { SettingsPane, SettingsGroup, SettingsRow, Picker, Notice, Button } from '@goobkit/ui'
+  import MonitorDown from '@lucide/svelte/icons/monitor-down'
   import Toggle from '../parts/Toggle.svelte'
   import { settings, setSetting } from '../lib/settings.svelte.js'
-  import { view } from '../lib/link.svelte.js'
+  import { view, Link } from '../lib/link.svelte.js'
 
   const choices = $derived([{ value: '', label: 'Whatever plays' }, ...(view.sources ?? []).map((s) => ({ value: s.id, label: s.name }))])
 </script>
@@ -28,5 +29,11 @@
     footer="Carries on with the same song, from the same place, on the other device. Music moves to this computer into a player that takes it (GoobMusic looks the songs up in its library).">
     <Toggle key="handoff" title="Move music between the phone and this computer" />
     <Toggle key="sleepSnapshot" title="Let the phone carry on while this computer sleeps" description="The phone is told what plays here before this computer sleeps or the two part." disabled={!settings.handoff} />
+    <Toggle key="offerLeftBehind" title="Offer what the phone was playing when it left" description="When the phone goes out of reach mid-song, the panel offers to carry on here from where it would be by now." disabled={!settings.handoff} />
+    {#if view.leftBehind && settings.handoff && settings.offerLeftBehind}
+      <SettingsRow title="The phone was playing" description={[view.leftBehind.title, view.leftBehind.artist].filter(Boolean).join(' · ')}>
+        <Button icon={MonitorDown} onclick={() => Link.TakeLeftBehind()}>Carry on here</Button>
+      </SettingsRow>
+    {/if}
   </SettingsGroup>
 </SettingsPane>

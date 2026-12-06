@@ -3,7 +3,9 @@
   side comes from media sources (GoobMusic and others); the phone's from its own player.
 -->
 <script>
-  import { IconButton } from '@goobkit/ui'
+  import { IconButton, Menu } from '@goobkit/ui'
+  import ChevronDown from '@lucide/svelte/icons/chevron-down'
+  import MonitorDown from '@lucide/svelte/icons/monitor-down'
   import Play from '@lucide/svelte/icons/play'
   import Pause from '@lucide/svelte/icons/pause'
   import SkipBack from '@lucide/svelte/icons/skip-back'
@@ -23,6 +25,21 @@
   const ready = $derived(view.link?.phase === 'ready')
   const phone = $derived(ready && settings.showPhoneMedia ? view.phoneMedia : null)
   const here = $derived(view.computerMedia)
+  // The phone gone while it played: offered to carry on here.
+  const left = $derived(!ready && settings.handoff && settings.offerLeftBehind ? view.leftBehind : null)
+
+  // The phone's players, when it has more than one: choosing one makes it the one shown and controlled.
+  let playersOpen = $state(false)
+  let playersAnchor = $state(null)
+  const players = $derived((phone?.sessions ?? []).map((s) => ({
+    label: s.app + (s.playing ? ' (playing)' : ''),
+    checked: s.pkg === (phone.sel || phone.pkg),
+    onSelect: () => Link.PhoneCommand('select', 0, s.pkg),
+  })))
+  function choosePlayer(e) {
+    playersAnchor = e.currentTarget.getBoundingClientRect()
+    playersOpen = true
+  }
 </script>
 
 {#snippet card(m, side, art)}
@@ -30,7 +47,13 @@
     {#if art}<img class="art" src={art} alt="" />{:else}<div class="art blank">{#if side === 'phone'}<Smartphone size={18} strokeWidth={2} aria-hidden="true" />{:else}<Monitor size={18} strokeWidth={2} aria-hidden="true" />{/if}</div>{/if}
     <div class="text">
       <span class="title">{m.title}</span>
-      <span class="sub">{[m.artist, m.app].filter(Boolean).join(' · ')}</span>
+      {#if side === 'phone' && players.length > 1}
+        <button class="sub player" onclick={choosePlayer} aria-haspopup="menu">
+          {[m.artist, m.app].filter(Boolean).join(' · ')}<ChevronDown size={12} strokeWidth={2} aria-hidden="true" />
+        </button>
+      {:else}
+        <span class="sub">{[m.artist, m.app].filter(Boolean).join(' · ')}</span>
+      {/if}
       {#if m.duration > 0}
         <span class="time">{clock(positionNow(m, now))} / {clock(m.duration)}</span>
       {/if}
@@ -51,11 +74,24 @@
   </div>
 {/snippet}
 
-{#if phone || here}
+{#if phone || here || left}
   <div class="playing">
     {#if phone}{@render card(phone, 'phone', phone.art)}{/if}
+    {#if left}
+      <div class="card" class:compact>
+        {#if left.art}<img class="art" src={left.art} alt="" />{:else}<div class="art blank"><Smartphone size={18} strokeWidth={2} aria-hidden="true" /></div>{/if}
+        <div class="text">
+          <span class="sub">The phone was playing</span>
+          <span class="title">{[left.title, left.artist].filter(Boolean).join(' · ')}</span>
+        </div>
+        <div class="buttons">
+          <IconButton icon={MonitorDown} size="sm" label="Carry on here, from where the phone would be by now" onclick={() => Link.TakeLeftBehind()} />
+        </div>
+      </div>
+    {/if}
     {#if here}{@render card(here, 'computer', '')}{/if}
   </div>
+  <Menu bind:open={playersOpen} anchor={playersAnchor} items={players} label="The phone's players" />
 {/if}
 
 <style>
@@ -66,6 +102,8 @@
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .title { font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub, .time { color: var(--text-2); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player { font: inherit; font-size: var(--text-sm); text-align: start; background: none; border: none; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
+  .player:hover { color: var(--text); }
   .time { font-variant-numeric: tabular-nums; }
   .buttons { display: flex; gap: 2px; flex: none; }
   .compact .art { width: 36px; height: 36px; }

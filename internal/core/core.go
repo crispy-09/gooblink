@@ -114,6 +114,7 @@ type Snapshot struct {
 	Signal      *int            `json:"signal"`
 	Ringing     bool            `json:"ringing"`
 	Notifs      []Notif         `json:"notifs"`
+	LeftBehind  *PhoneMedia     `json:"leftBehind"` // what the phone played when it went out of reach, to carry on with here
 	PhoneMedia  *PhoneMedia     `json:"phoneMedia"`
 	Computer    *ComputerMedia  `json:"computerMedia"`
 	Sources     []SourceInfo    `json:"sources"`
@@ -228,6 +229,7 @@ func (c *Core) Snapshot() Snapshot {
 	if c.cfg.Banners != nil {
 		s.BannersOK = c.cfg.Banners.Allowed()
 	}
+	s.LeftBehind = c.leftBehind()
 	return s
 }
 

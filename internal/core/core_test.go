@@ -619,3 +619,30 @@ func TestDraftHandedBackWhenConversationGoes(t *testing.T) {
 	r.phone.SetInRange(true)
 	r.wait(t, "gone and handed back", func() bool { return len(r.c.Snapshot().Notifs) == 0 && r.clip.get() == "Later" })
 }
+
+func TestTakeWhatThePhoneLeft(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.SetMedia(phoneSong(true))
+	r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
+	if r.c.Snapshot().LeftBehind != nil {
+		t.Fatal("offered while the phone is here")
+	}
+	r.phone.SetInRange(false)
+	r.wait(t, "offered", func() bool { l := r.c.Snapshot().LeftBehind; return l != nil && l.Title == "Phone Song" })
+	r.c.TakeLeftBehind()
+	r.wait(t, "played here", func() bool { r.media.mu.Lock(); defer r.media.mu.Unlock(); return len(r.media.played) == 1 })
+	if r.c.Snapshot().LeftBehind != nil {
+		t.Fatal("still offered after taking it")
+	}
+}
+
+func TestLeftBehindHasItsSwitch(t *testing.T) {
+	r := newRig(t, map[string]any{"offerLeftBehind": false})
+	r.phone.SetMedia(phoneSong(true))
+	r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
+	r.phone.SetInRange(false)
+	r.wait(t, "down", func() bool { return !r.c.Link().Ready() })
+	if r.c.Snapshot().LeftBehind != nil {
+		t.Fatal("offered with the switch off")
+	}
+}
