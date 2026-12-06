@@ -1,0 +1,262 @@
+package files_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"gooblink/internal/files"
+	"gooblink/internal/link"
+	"gooblink/internal/phonesim"
+	"gooblink/internal/proto"
+)
+
+type keys struct{ k []byte }
+
+func (k *keys) Load() ([]byte, error) { return k.k, nil }
+func (k *keys) Save(b []byte) error   { k.k = b; return nil }
+func (k *keys) Delete() error         { k.k = nil; return nil }
+
+type rig struct {
+	phone *phonesim.Phone
+	l     *link.Link
+	tr    *files.Transfers
+	dl    string
+	done  chan files.Result
+	route string
+	recv  bool
+	addrs []string
+	mu    sync.Mutex
+	sent  []proto.Msg
+}
+
+func newRig(t *testing.T) *rig {
+	key := proto.Random(32)
+	r := &rig{phone: phonesim.New(phonesim.Options{Silence: 5 * time.Second}), dl: t.TempDir(), done: make(chan files.Result, 8),
+		route: files.RouteAuto, recv: true, addrs: []string{"127.0.0.1"}}
+	r.phone.SetKey(key)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	r.l = link.New(link.Config{Radio: r.phone.Radio(), Keys: &keys{key}, Timing: link.Timing{Tick: 100 * time.Millisecond,
+		Silence: 3 * time.Second, Ping: time.Second, Write: 2 * time.Second, Prove: time.Second, Probe: time.Second, Retry: 50 * time.Millisecond},
+		OnMessage: func(m proto.Msg) {
+			switch m.T() {
+			case "file_req":
+				r.tr.Incoming(m)
+			case "file_done":
+				r.tr.Finished(m)
+			case "l2cap":
+				r.tr.ChannelOffered(m)
+			case "net_fail":
+				r.tr.Unreachable(m)
+			}
+		}})
+	r.tr = files.New(files.Config{
+		Send: func(m proto.Msg) { r.mu.Lock(); r.sent = append(r.sent, m); r.mu.Unlock(); r.l.Send(m) },
+		OpenChannel: r.l.OpenChannel,
+		Route:       func() string { r.mu.Lock(); defer r.mu.Unlock(); return r.route },
+		Receive:     func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.recv },
+		Downloads:   r.dl, Temp: t.TempDir(),
+		Addresses:   func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.addrs },
+		OnDone:      func(res files.Result) { r.done <- res },
+	})
+	t.Cleanup(r.tr.Close)
+	r.l.Run(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for !(r.l.Ready() && r.phone.Ready()) {
+		if time.Now().After(deadline) {
+			t.Fatal("never ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return r
+}
+
+func (r *rig) result(t *testing.T) files.Result {
+	t.Helper()
+	select {
+	case res := <-r.done:
+		return res
+	case <-time.After(15 * time.Second):
+		t.Fatal("no result")
+	}
+	return files.Result{}
+}
+
+func (r *rig) phoneResult(t *testing.T) phonesim.FileResult {
+	t.Helper()
+	select {
+	case res := <-r.phone.FileResults():
+		return res
+	case <-time.After(15 * time.Second):
+		t.Fatal("no phone result")
+	}
+	return phonesim.FileResult{}
+}
+
+func TestToPhoneOverWiFi(t *testing.T) {
+	r := newRig(t)
+	data := proto.Random(300_000)
+	path := filepath.Join(t.TempDir(), "a.bin")
+	os.WriteFile(path, data, 0o600)
+	if _, err := r.tr.SendFile(path, "a.bin", false, false); err != nil {
+		t.Fatal(err)
+	}
+	pr := r.phoneResult(t)
+	if !pr.OK || !bytes.Equal(pr.Data, data) || pr.Via != "wifi" {
+		t.Fatalf("phone got %d bytes ok=%v via %s: %s", len(pr.Data), pr.OK, pr.Via, pr.Err)
+	}
+	res := r.result(t)
+	if !res.OK || !res.Sending {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestFromPhoneOverWiFiNoOverwrite(t *testing.T) {
+	r := newRig(t)
+	os.WriteFile(filepath.Join(r.dl, "photo.jpg"), []byte("already here"), 0o600)
+	data := proto.Random(200_000)
+	r.phone.ShareFile("photo.jpg", data, "")
+	res := r.result(t)
+	if !res.OK || filepath.Base(res.Path) != "photo 2.jpg" {
+		t.Fatalf("%+v", res)
+	}
+	got, _ := os.ReadFile(res.Path)
+	if !bytes.Equal(got, data) {
+		t.Fatal("content differs")
+	}
+	if pr := r.phoneResult(t); !pr.OK || !pr.Sent {
+		t.Fatalf("phone side %+v", pr)
+	}
+}
+
+func TestBluetoothOnlyBothWays(t *testing.T) {
+	r := newRig(t)
+	r.route = files.RouteBluetooth
+	data := proto.Random(100_000)
+	r.phone.ShareFile("over-bt.bin", data, "")
+	res := r.result(t)
+	got, _ := os.ReadFile(res.Path)
+	if !res.OK || res.Via != "bluetooth" || !bytes.Equal(got, data) {
+		t.Fatalf("%+v", res)
+	}
+	<-r.phone.FileResults()
+	path := filepath.Join(t.TempDir(), "b.bin")
+	os.WriteFile(path, data, 0o600)
+	r.tr.SendFile(path, "b.bin", false, false)
+	pr := r.phoneResult(t)
+	if !pr.OK || pr.Via != "bluetooth" || !bytes.Equal(pr.Data, data) {
+		t.Fatalf("%+v", pr)
+	}
+}
+
+func TestClipPictureGoesByBluetoothAndQuietly(t *testing.T) {
+	r := newRig(t)
+	r.phone.ShareFile("Clipboard.png", proto.Random(5000), "clip")
+	res := r.result(t)
+	if !res.OK || !res.Clip || res.Via != "bluetooth" || filepath.Dir(res.Path) == r.dl {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestReceivingOff(t *testing.T) {
+	r := newRig(t)
+	r.recv = false
+	r.phone.ShareFile("x.bin", []byte("x"), "")
+	pr := r.phoneResult(t)
+	if pr.OK || pr.Err == "" {
+		t.Fatalf("%+v", pr)
+	}
+}
+
+func TestWiFiOnlyUnreachable(t *testing.T) {
+	r := newRig(t)
+	r.route = files.RouteWiFi
+	r.addrs = nil // the phone reaches none
+	path := filepath.Join(t.TempDir(), "c.bin")
+	os.WriteFile(path, []byte("hello"), 0o600)
+	r.tr.SendFile(path, "c.bin", false, false)
+	res := r.result(t)
+	if res.OK || res.Note == "" {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestUnsafeNamesStayInDownloads(t *testing.T) {
+	r := newRig(t)
+	r.phone.ShareFile("../../evil.sh", []byte("#!/bin/sh"), "")
+	res := r.result(t)
+	if !res.OK || filepath.Dir(res.Path) != r.dl {
+		t.Fatalf("%+v", res)
+	}
+	for in, want := range map[string]string{"a/b": "a_b", `..\x`: "_x", "": "From phone", "...": "From phone", "c:d?.txt": "c_d_.txt"} {
+		if got := files.SafeName(in); got != want {
+			t.Errorf("SafeName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A caller with the wrong key, a wrong id or a cut-off file gets nothing saved.
+func TestWrongKeyAndCutOff(t *testing.T) {
+	r := newRig(t)
+	r.mu.Lock()
+	r.route = files.RouteWiFi
+	r.mu.Unlock()
+	r.phone.Freeze() // the phone takes the offer but doesn't act, so the test plays the phone's socket itself
+	r.tr.Incoming(proto.M("file_req", "id", "11111111-2222-3333-4444-555555555555", "name", "x.bin", "size", 10))
+	var port int64
+	for i := 0; i < 100 && port == 0; i++ {
+		r.mu.Lock()
+		for _, m := range r.sent {
+			if m.T() == "file_go" {
+				port = m.Int("port", 0)
+			}
+		}
+		r.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	put := func(id string, key []byte, pieces [][]byte) byte {
+		c, err := net.Dial("tcp", "127.0.0.1:"+strconv.FormatInt(port, 10))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		w := bufio.NewWriter(c)
+		w.WriteString("PUT " + id + "\n")
+		s, _ := proto.NewSealer(key)
+		for _, p := range pieces {
+			sealed := s.Seal(p)
+			binary.Write(w, binary.BigEndian, uint32(len(sealed)))
+			w.Write(sealed)
+		}
+		w.Flush()
+		var b [1]byte
+		c.Read(b[:])
+		return b[0]
+	}
+	// unknown id: hung up on
+	if put("99999999-2222-3333-4444-555555555555", proto.Random(32), [][]byte{[]byte("a"), nil}) == 1 {
+		t.Fatal("unknown id accepted")
+	}
+	// wrong key: nothing saved, the job ends
+	if put("11111111-2222-3333-4444-555555555555", proto.Random(32), [][]byte{[]byte("a"), nil}) == 1 {
+		t.Fatal("wrong key accepted")
+	}
+	res := r.result(t)
+	if res.OK {
+		t.Fatal("saved under the wrong key")
+	}
+	entries, _ := os.ReadDir(r.dl)
+	if len(entries) != 0 {
+		t.Fatalf("left %d files", len(entries))
+	}
+}

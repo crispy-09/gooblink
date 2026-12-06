@@ -1,0 +1,654 @@
+// Package files moves files between the computer and the phone, as the legacy apps do (PROTOCOL.md, "Files"):
+// the two agree over the Bluetooth link on where to connect and a one-time key; the computer always listens and
+// the phone always connects, over Wi-Fi (TCP) or over a Bluetooth data channel (LE L2CAP) the phone opens; the
+// file then travels in pieces sealed with that key.
+package files
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"gooblink/internal/proto"
+)
+
+// Routes (the "Files cross over" setting).
+const (
+	RouteAuto      = "auto"      // shared Wi-Fi; pictures by Bluetooth when chosen; a direct link when needed
+	RouteWiFi      = "wifi"      // the Wi-Fi the computer is on, nothing else
+	RouteBluetooth = "bluetooth" // the Bluetooth link only, whatever the size
+)
+
+const (
+	chunk   = 64 * 1024
+	btChunk = 16 * 1024
+)
+
+// Config connects the transfers to the rest of the app. Functions are read each time, so settings apply at once.
+type Config struct {
+	Send        func(proto.Msg)
+	OpenChannel func(ctx context.Context, psm uint16) (io.ReadWriteCloser, error)
+	Route       func() string // RouteAuto, RouteWiFi, RouteBluetooth
+	ImagesByBT  func() bool   // pictures go over Bluetooth when the route is auto
+	Receive     func() bool   // files from the phone are taken
+	ClipImages  func() bool   // copied pictures from the phone are taken
+	// DirectLink makes a network of the phone's own and joins it (nil: not offered on this system).
+	DirectLink func(ctx context.Context) error
+	Downloads  string
+	Temp       string
+	// Addresses are this computer's addresses the phone may connect to (default: every IPv4 address of an
+	// interface that is up, loopback and link-local left out).
+	Addresses func() []string
+	// MarkDownloaded marks a received file as come from elsewhere (the macOS quarantine attribute, the Windows
+	// zone identifier) so the system asks before running it.
+	MarkDownloaded func(path string)
+	OnProgress     func(Progress)
+	OnDone         func(Result)
+	// Wait is how long an offer may go unanswered (3 minutes) and a sent file unconfirmed (45 s).
+	OfferTimeout, ConfirmTimeout time.Duration
+}
+
+// Progress is one file crossing.
+type Progress struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Sending     bool    `json:"sending"`
+	Fraction    float64 `json:"fraction"`
+	SecondsLeft int     `json:"secondsLeft"` // -1 until there is a speed to judge by
+	Done        bool    `json:"done"`
+}
+
+// Result is a finished transfer.
+type Result struct {
+	ID      string
+	Name    string
+	Sending bool
+	OK      bool
+	Note    string // a line for the user: what happened
+	Path    string // where a received file is
+	Clip    bool   // a copied picture (no notice; goes to the clipboard)
+	Photo   string // the photo request it answers
+	Via     string
+}
+
+type job struct {
+	id          string
+	key         []byte
+	send        string // path, computer → phone
+	name        string
+	size        int64
+	clip        bool
+	photo       string
+	temporary   bool
+	triedDirect bool
+	active      bool
+	timer       *time.Timer
+}
+
+// Transfers runs the computer's side of every transfer.
+type Transfers struct {
+	cfg Config
+
+	mu     sync.Mutex
+	jobs   map[string]*job
+	ln     net.Listener
+	port   int
+	photos map[string]bool
+}
+
+// New makes the transfers; nothing listens until a file is to cross.
+func New(cfg Config) *Transfers {
+	if cfg.Addresses == nil {
+		cfg.Addresses = Addresses
+	}
+	if cfg.OfferTimeout == 0 {
+		cfg.OfferTimeout = 3 * time.Minute
+	}
+	if cfg.ConfirmTimeout == 0 {
+		cfg.ConfirmTimeout = 45 * time.Second
+	}
+	for _, f := range []*func() bool{&cfg.ImagesByBT, &cfg.Receive, &cfg.ClipImages} {
+		if *f == nil {
+			*f = func() bool { return true }
+		}
+	}
+	if cfg.Route == nil {
+		cfg.Route = func() string { return RouteAuto }
+	}
+	if cfg.OnProgress == nil {
+		cfg.OnProgress = func(Progress) {}
+	}
+	if cfg.OnDone == nil {
+		cfg.OnDone = func(Result) {}
+	}
+	if cfg.MarkDownloaded == nil {
+		cfg.MarkDownloaded = func(string) {}
+	}
+	return &Transfers{cfg: cfg, jobs: map[string]*job{}, photos: map[string]bool{}}
+}
+
+// Busy reports whether any transfer is under way.
+func (t *Transfers) Busy() bool { t.mu.Lock(); defer t.mu.Unlock(); return len(t.jobs) > 0 }
+
+// Close stops listening and drops every job.
+func (t *Transfers) Close() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ln != nil {
+		t.ln.Close()
+		t.ln = nil
+	}
+	for _, j := range t.jobs {
+		if j.timer != nil {
+			j.timer.Stop()
+		}
+	}
+	clear(t.jobs)
+}
+
+// Addresses are this computer's IPv4 addresses on its networks.
+func Addresses() []string {
+	var out []string
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok {
+				if v4 := n.IP.To4(); v4 != nil && !v4.IsLinkLocalUnicast() {
+					out = append(out, v4.String())
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (t *Transfers) listen() error {
+	if t.ln != nil {
+		return nil
+	}
+	ln, err := net.Listen("tcp4", ":0")
+	if err != nil {
+		return err
+	}
+	t.ln, t.port = ln, ln.Addr().(*net.TCPAddr).Port
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				var ne net.Error
+				if errors.As(err, &ne) && ne.Timeout() {
+					continue
+				}
+				return
+			}
+			go t.serveTCP(c)
+		}
+	}()
+	return nil
+}
+
+func newID() string {
+	b := proto.Random(16)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return strings.ToUpper(fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]))
+}
+
+// SendFile offers a file to the phone. clip marks a copied picture (said nothing about, never worth a direct
+// link); temporary files are removed once done.
+func (t *Transfers) SendFile(path, name string, clip, temporary bool) (string, error) {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("couldn't read %s", name)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := t.listen(); err != nil {
+		return "", err
+	}
+	j := &job{id: newID(), key: proto.Random(32), send: path, name: name, size: fi.Size(), clip: clip, temporary: temporary}
+	t.jobs[j.id] = j
+	t.offer(j, false)
+	return j.id, nil
+}
+
+// ExpectPhoto notes a photo asked of the phone (photo_req): the file that comes with this tag is it.
+func (t *Transfers) ExpectPhoto(id string) { t.mu.Lock(); t.photos[id] = true; t.mu.Unlock() }
+
+// Incoming handles file_req: the phone offers a file.
+func (t *Transfers) Incoming(m proto.Msg) {
+	id, name := m.Str("id"), m.Str("name")
+	if len(id) != 36 || name == "" {
+		return
+	}
+	tag := m.Str("tag")
+	clip := tag == "clip"
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	photo := ""
+	if tag != "" && t.photos[tag] {
+		photo = tag
+	}
+	if clip && !t.cfg.ClipImages() {
+		t.cfg.Send(proto.M("file_refused", "id", id, "why", "", "quiet", true))
+		return
+	}
+	if photo == "" && !clip && !t.cfg.Receive() {
+		t.cfg.Send(proto.M("file_refused", "id", id, "why", "The computer isn't accepting files (GoobLink Settings › Files)"))
+		return
+	}
+	if err := t.listen(); err != nil {
+		t.cfg.Send(proto.M("file_refused", "id", id, "why", "The computer couldn't take it"))
+		return
+	}
+	if _, dup := t.jobs[id]; dup {
+		return
+	}
+	j := &job{id: id, key: proto.Random(32), name: name, size: m.Int("size", 0), clip: clip, photo: photo}
+	t.jobs[id] = j
+	t.offer(j, false)
+}
+
+func (t *Transfers) offer(j *job, direct bool) {
+	m := proto.M("file_offer", "id", j.id, "port", t.port, "ips", anySlice(t.cfg.Addresses()),
+		"key", base64.StdEncoding.EncodeToString(j.key), "name", j.name, "size", j.size)
+	if j.send == "" {
+		m["t"] = "file_go"
+	}
+	if direct {
+		m["direct"] = true
+	}
+	if j.clip {
+		m["tag"] = "clip"
+	}
+	switch t.cfg.Route() {
+	case RouteBluetooth:
+		m["via"], m["only"] = "bluetooth", true
+	case RouteWiFi:
+		m["via"] = "wifi"
+	default:
+		if (j.photo != "" || j.clip) && t.cfg.ImagesByBT() {
+			m["via"] = "bluetooth"
+		} else {
+			m["via"] = "wifi"
+		}
+	}
+	t.cfg.Send(m)
+	// A phone that never answers shouldn't keep the job alive.
+	if j.timer != nil {
+		j.timer.Stop()
+	}
+	id := j.id
+	j.timer = time.AfterFunc(t.cfg.OfferTimeout, func() {
+		t.mu.Lock()
+		jj := t.jobs[id]
+		stale := jj != nil && !jj.active
+		t.mu.Unlock()
+		if stale {
+			t.finish(id, false, jj.name+": the phone didn't fetch it", "", "")
+		}
+	})
+}
+
+func anySlice(s []string) []any {
+	out := make([]any, len(s))
+	for i, v := range s {
+		out[i] = v
+	}
+	return out
+}
+
+// Unreachable handles net_fail: the phone reached none of the addresses.
+func (t *Transfers) Unreachable(m proto.Msg) {
+	id := m.Str("id")
+	t.mu.Lock()
+	j := t.jobs[id]
+	if j == nil {
+		t.mu.Unlock()
+		return
+	}
+	if j.clip { // no way across, and too big for Bluetooth: the picture stays where it was copied
+		t.mu.Unlock()
+		t.finish(id, false, "", "", "")
+		return
+	}
+	route := t.cfg.Route()
+	switch route {
+	case RouteBluetooth:
+		t.mu.Unlock()
+		t.finish(id, false, j.name+": no Bluetooth channel could be opened (files are set to Bluetooth only)", "", "")
+		return
+	case RouteWiFi:
+		t.mu.Unlock()
+		t.finish(id, false, j.name+": not on the same Wi-Fi (files are set to Wi-Fi only)", "", "")
+		return
+	}
+	if j.triedDirect || t.cfg.DirectLink == nil {
+		t.mu.Unlock()
+		if !j.triedDirect {
+			t.finish(id, false, j.name+": the phone can't reach this computer (not on the same Wi-Fi)", "", "")
+		}
+		return
+	}
+	j.triedDirect = true
+	t.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		if err := t.cfg.DirectLink(ctx); err != nil {
+			t.finish(id, false, j.name+": "+err.Error(), "", "")
+			return
+		}
+		t.mu.Lock()
+		if jj := t.jobs[id]; jj != nil {
+			t.offer(jj, true)
+		}
+		t.mu.Unlock()
+	}()
+}
+
+// ChannelOffered handles l2cap: the phone listens on a Bluetooth data channel for this file.
+func (t *Transfers) ChannelOffered(m proto.Msg) {
+	id, psm := m.Str("id"), m.Int("psm", 0)
+	t.mu.Lock()
+	ok := t.jobs[id] != nil && psm > 0 && psm <= 0xffff && t.cfg.OpenChannel != nil
+	t.mu.Unlock()
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		c, err := t.cfg.OpenChannel(ctx, uint16(psm))
+		cancel()
+		if err != nil {
+			// No channel after all: the usual way out (Wi-Fi, then a direct link) is still there; the phone
+			// tries Wi-Fi itself unless told Bluetooth only, and says net_fail when that fails too.
+			return
+		}
+		t.serve(wire{r: bufio.NewReaderSize(c, chunk+64), w: c, close: func() { time.Sleep(300 * time.Millisecond); c.Close() }, piece: btChunk, via: "bluetooth"})
+	}()
+}
+
+// Finished handles file_done: the phone says whether a file it fetched arrived whole.
+func (t *Transfers) Finished(m proto.Msg) {
+	id := m.Str("id")
+	t.mu.Lock()
+	j := t.jobs[id]
+	t.mu.Unlock()
+	if j == nil || j.send == "" {
+		return
+	}
+	if m.Bool("ok", false) {
+		t.finish(id, true, "Sent "+j.name+" to the phone", "", "")
+	} else {
+		why := m.Str("err")
+		if why == "" {
+			why = "unknown problem"
+		}
+		t.finish(id, false, j.name+" didn't arrive: "+why, "", "")
+	}
+}
+
+// PhotoCancelled handles photo_fail.
+func (t *Transfers) PhotoCancelled(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	had := t.photos[id]
+	delete(t.photos, id)
+	return had
+}
+
+func (t *Transfers) finish(id string, ok bool, note, path, via string) {
+	t.mu.Lock()
+	j := t.jobs[id]
+	delete(t.jobs, id)
+	if j != nil && j.photo != "" {
+		delete(t.photos, j.photo)
+	}
+	t.mu.Unlock()
+	if j == nil {
+		return
+	}
+	if j.timer != nil {
+		j.timer.Stop()
+	}
+	if j.temporary && j.send != "" {
+		os.Remove(j.send)
+	}
+	t.cfg.OnDone(Result{ID: id, Name: j.name, Sending: j.send != "", OK: ok, Note: note,
+		Path: path, Clip: j.clip, Photo: j.photo, Via: via})
+}
+
+// ---- the connection ----
+
+type wire struct {
+	r     io.Reader
+	w     io.Writer
+	close func()
+	piece int
+	via   string
+	touch func() // pushes the deadline on (TCP)
+}
+
+func (t *Transfers) serveTCP(c net.Conn) {
+	touch := func() { c.SetDeadline(time.Now().Add(30 * time.Second)) }
+	touch()
+	t.serve(wire{r: bufio.NewReaderSize(c, chunk+64), w: c, close: func() { c.Close() }, piece: chunk, via: "wifi", touch: touch})
+}
+
+func (t *Transfers) serve(w wire) {
+	defer w.close()
+	if w.touch == nil {
+		w.touch = func() {}
+	}
+	// "GET <id>\n" or "PUT <id>\n": 41 bytes. The id is only a name; the key is what admits the caller.
+	head := make([]byte, 41)
+	if _, err := io.ReadFull(w.r, head); err != nil || head[40] != '\n' {
+		return
+	}
+	verb, id := string(head[:3]), string(head[4:40])
+	t.mu.Lock()
+	j := t.jobs[id]
+	if j == nil || j.active {
+		t.mu.Unlock()
+		return
+	}
+	j.active = true
+	t.mu.Unlock()
+	s, _ := proto.NewSealer(j.key)
+	switch {
+	case verb == "GET" && j.send != "":
+		t.serveGet(w, j, s)
+	case verb == "PUT" && j.send == "":
+		t.servePut(w, j, s)
+	default:
+		t.mu.Lock()
+		j.active = false
+		t.mu.Unlock()
+	}
+}
+
+type meter struct {
+	t       *Transfers
+	p       Progress
+	total   int64
+	began   time.Time
+	shown   time.Time
+	quiet   bool
+}
+
+func (t *Transfers) meter(j *job, sending bool) *meter {
+	return &meter{t: t, p: Progress{ID: j.id, Name: j.name, Sending: sending, SecondsLeft: -1}, total: j.size, began: time.Now(), quiet: j.clip}
+}
+
+func (m *meter) at(done int64) {
+	now := time.Now()
+	if m.quiet || m.total <= 0 || (now.Sub(m.shown) < 500*time.Millisecond && done < m.total) {
+		return
+	}
+	m.shown = now
+	m.p.Fraction = min(1, float64(done)/float64(m.total))
+	el := now.Sub(m.began).Seconds()
+	m.p.SecondsLeft = -1
+	if el > 1 && done > 0 {
+		m.p.SecondsLeft = int(float64(m.total-done)/(float64(done)/el) + 0.999)
+	}
+	m.t.cfg.OnProgress(m.p)
+}
+
+func (m *meter) end() {
+	if !m.quiet {
+		m.p.Done = true
+		m.t.cfg.OnProgress(m.p)
+	}
+}
+
+func (t *Transfers) serveGet(w wire, j *job, s *proto.Sealer) {
+	f, err := os.Open(j.send)
+	if err != nil {
+		t.finish(j.id, false, "Couldn't open "+j.name, "", "")
+		return
+	}
+	defer f.Close()
+	m := t.meter(j, true)
+	defer m.end()
+	buf := make([]byte, w.piece)
+	var sent int64
+	for {
+		n, rerr := io.ReadFull(f, buf)
+		if rerr != nil && rerr != io.ErrUnexpectedEOF && rerr != io.EOF {
+			t.finish(j.id, false, "Couldn't read "+j.name, "", "")
+			return
+		}
+		sealed := s.Seal(buf[:n])
+		var hdr [4]byte
+		binary.BigEndian.PutUint32(hdr[:], uint32(len(sealed)))
+		w.touch()
+		if _, err := w.w.Write(append(hdr[:], sealed...)); err != nil {
+			t.finish(j.id, false, j.name+": the connection to the phone broke", "", "")
+			return
+		}
+		if n == 0 {
+			break // an empty piece, sealed, ends the file
+		}
+		sent += int64(n)
+		m.at(sent)
+	}
+	// The phone says over Bluetooth whether it has it all (file_done).
+	id := j.id
+	time.AfterFunc(t.cfg.ConfirmTimeout, func() {
+		t.finish(id, false, j.name+" was sent, but the phone never confirmed it", "", "")
+	})
+}
+
+// SafeName makes a name from the phone safe as a file name on every system.
+func SafeName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if r < 0x20 || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, name)
+	name = strings.TrimLeft(strings.TrimSpace(name), ".")
+	if len(name) > 200 {
+		ext := filepath.Ext(name)
+		if len(ext) > 20 {
+			ext = ""
+		}
+		name = name[:200-len(ext)] + ext
+	}
+	if name == "" {
+		name = "From phone"
+	}
+	return name
+}
+
+func (t *Transfers) servePut(w wire, j *job, s *proto.Sealer) {
+	dir := t.cfg.Downloads
+	if j.photo != "" || j.clip {
+		dir = t.cfg.Temp
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.finish(j.id, false, "Couldn't write to "+dir, "", "")
+		return
+	}
+	part := filepath.Join(dir, "."+j.id+".gooblink-part")
+	out, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.finish(j.id, false, "Couldn't write to "+dir, "", "")
+		return
+	}
+	m := t.meter(j, false)
+	defer m.end()
+	var total int64
+	ended := false
+	for {
+		var hdr [4]byte
+		w.touch()
+		if _, err := io.ReadFull(w.r, hdr[:]); err != nil {
+			break
+		}
+		n := binary.BigEndian.Uint32(hdr[:])
+		if n < 16 || n > chunk+64 {
+			break
+		}
+		sealed := make([]byte, n)
+		if _, err := io.ReadFull(w.r, sealed); err != nil {
+			break
+		}
+		plain, err := s.Open(sealed)
+		if err != nil {
+			break
+		}
+		if len(plain) == 0 {
+			ended = true
+			break
+		}
+		if _, err := out.Write(plain); err != nil {
+			break
+		}
+		total += int64(len(plain))
+		m.at(total)
+	}
+	cerr := out.Close()
+	if !ended || cerr != nil {
+		os.Remove(part)
+		t.finish(j.id, false, j.name+" didn't arrive whole", "", "")
+		return
+	}
+	w.w.Write([]byte{1})
+	// Don't overwrite: "photo.jpg" becomes "photo 2.jpg".
+	safe := SafeName(j.name)
+	dest := filepath.Join(dir, safe)
+	ext := filepath.Ext(safe)
+	base := strings.TrimSuffix(safe, ext)
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(dest); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		dest = filepath.Join(dir, fmt.Sprintf("%s %d%s", base, n, ext))
+	}
+	if err := os.Rename(part, dest); err != nil {
+		os.Remove(part)
+		t.finish(j.id, false, "Couldn't save "+j.name, "", "")
+		return
+	}
+	if j.photo == "" && !j.clip {
+		t.cfg.MarkDownloaded(dest)
+	}
+	t.finish(j.id, true, "Received "+filepath.Base(dest), dest, w.via)
+}
