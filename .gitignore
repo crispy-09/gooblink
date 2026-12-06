@@ -20,3 +20,4 @@ android/**/*.iml
 *.jks
 *.keystore
 google-services.json
+android/goobkit/build/
