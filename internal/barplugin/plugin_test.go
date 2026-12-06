@@ -197,7 +197,7 @@ func TestQuickReply(t *testing.T) {
 	}
 	post()
 	h.send(Msg{"type": "press", "item": "reply"})
-	if a := h.find("ask", nil); a["prompt"] != "Reply to Sam" {
+	if a := h.find("ask", nil); a["prompt"] != "Reply to Sam" || a["after"] != "reply" {
 		t.Fatal(a)
 	}
 	l.find("bar.reply", func(m Msg) bool { return m["text"] == "On my way" && m["key"] == "k1" })

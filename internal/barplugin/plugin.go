@@ -528,8 +528,9 @@ func (p *Plugin) fromBar(m Msg) {
 }
 
 // askReply asks GoobBar for a line of text and sends it. The reply is typed on the Touch Bar itself, in GoobBar's
-// own line (the press on Reply is the touch GoobBar wants before it takes the keyboard); the keystrokes never
-// come here.
+// own line (the press on Reply is the touch GoobBar wants before it takes the keyboard: the ask names that button
+// in "after", and GoobBar goes straight to typing only right after a press on that very item); the keystrokes
+// never come here.
 func (p *Plugin) askReply(b *banner) {
 	bar := p.bar
 	prompt := "Reply to " + b.app
@@ -540,7 +541,7 @@ func (p *Plugin) askReply(b *banner) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 130*time.Second)
 		defer cancel()
-		r, err := bar.Request(ctx, Msg{"type": "ask", "prompt": prompt, "placeholder": "Message", "seconds": 120})
+		r, err := bar.Request(ctx, Msg{"type": "ask", "prompt": prompt, "placeholder": "Message", "seconds": 120, "after": "reply"})
 		if err != nil {
 			return // cancelled, timed out, or another plugin is asking
 		}
