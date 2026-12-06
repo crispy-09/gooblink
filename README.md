@@ -88,6 +88,7 @@ Mirroring, Send to Phone and the media/Bluetooth layers on Windows and Linux; Go
 
 ## Quirks
 
+- **The phone's queue names songs loosely.** A player's queue gives a title and one line under it; Symfonium's line is "Album • Artist", which GoobLink splits before asking the player here for the songs (unsplit, none of them was found and only the playing song moved).
 - **Hand-over timing.** Moving music to this computer: the song is opened here paused, then the phone is told to pause and this computer starts 150 ms before that message should arrive (its way takes half the round trip measured at the last hand-over, 120 ms the first time), at the position the phone will have reached: a short overlap, never a gap. On the user's phone the round trip measured 220 to 275 ms. Moving music to the phone: this computer pauses when the phone reports that it plays, so the two overlap for as long as that report takes to arrive; closing that needs the phone's app to start at an agreed moment.
 - The media sources' list of consumers names `dev.gooblink.mac`. GoobKit's Go check also accepts identifiers below it (`dev.gooblink.mac.next` reached GoobMusic), but GoobBar's Swift check accepts only exact ones, so GoobTestSource needs `dev.gooblink.mac` itself. See `docs/feedback.md`.
 - On Windows and Linux the connected phone's signal can't be read through tinygo bluetooth, so locking by signal strength is macOS only; locking when the link drops works everywhere.

@@ -391,7 +391,15 @@ func queueItems(list []proto.Msg) []QueueItem {
 	var out []QueueItem
 	for _, e := range list {
 		if t := e.Str("t"); t != "" {
-			out = append(out, QueueItem{Title: t, Artist: e.Str("a"), Album: e.Str("al")})
+			artist, album := e.Str("a"), e.Str("al")
+			// A player's queue gives one line under the title. Symfonium's is "Album • Artist".
+			if i := strings.LastIndex(artist, " • "); i >= 0 {
+				if album == "" {
+					album = strings.TrimSpace(artist[:i])
+				}
+				artist = strings.TrimSpace(artist[i+len(" • "):])
+			}
+			out = append(out, QueueItem{Title: t, Artist: artist, Album: album})
 		}
 	}
 	return out
