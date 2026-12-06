@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -513,6 +514,32 @@ func (c *Core) SendLink(url string) {
 }
 
 // SendFiles sends files to the phone.
+// SendText is "Send to Phone" with text chosen in another app: a link opens on the phone, other text lands on the
+// phone's clipboard. Off with its switch (sendToPhone).
+func (c *Core) SendText(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" || !c.cfg.Prefs.Bool("sendToPhone") {
+		return
+	}
+	if !c.ready() {
+		c.Say("The phone isn't connected")
+		return
+	}
+	if u, err := url.Parse(text); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && !strings.ContainsAny(text, " \n") {
+		c.SendLink(text)
+		return
+	}
+	c.send(proto.M("clip", "text", text))
+	c.Say("On the phone's clipboard")
+}
+
+// SendFilesFromService is "Send to Phone" with files chosen in another app (its own switch, sendToPhone).
+func (c *Core) SendFilesFromService(paths []string) {
+	if c.cfg.Prefs.Bool("sendToPhone") {
+		c.SendFiles(paths)
+	}
+}
+
 func (c *Core) SendFiles(paths []string) {
 	if !c.ready() {
 		c.Say("The phone isn't connected")

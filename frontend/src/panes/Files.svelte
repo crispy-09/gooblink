@@ -19,6 +19,10 @@
 <SettingsPane title="Files">
   <SettingsGroup footer="Files from the phone go to Downloads.">
     <Toggle key="receiveFiles" title="Take files sent from the phone" />
+    {#if mac}
+      <Toggle key="sendToPhone" title="Send to Phone from other apps"
+        description="In the Services menu and on right-click › Services: files go to the phone; a link opens there; other text lands on its clipboard." />
+    {/if}
   </SettingsGroup>
 
   <SettingsGroup title="How files cross"

@@ -159,6 +159,8 @@ func start(app *application.App, settings *Settings, ns *notifications.Notificat
 	c := core.New(cfg)
 	svc.core = c
 	settings.onChange = c.SettingChanged
+	// "Send to Phone" in the Services menu (macOS; Windows and Linux planned: see internal/platform/other.go).
+	platform.RegisterServices(c.SendFilesFromService, c.SendText)
 	ns.OnNotificationResponse(func(r notifications.NotificationResult) {
 		if r.Error != nil {
 			return

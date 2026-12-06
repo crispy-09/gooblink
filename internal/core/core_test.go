@@ -972,3 +972,18 @@ func TestHotspotButton(t *testing.T) {
 	r2.c.SetHotspot(true)
 	r2.wait(t, "told why", func() bool { return strings.Contains(r2.c.Snapshot().Notice, "no root") })
 }
+
+// "Send to Phone" with text: a link opens on the phone, other text goes to its clipboard; off with its switch.
+func TestSendToPhoneText(t *testing.T) {
+	r := newRig(t, nil)
+	r.c.SendText("https://example.org/a")
+	r.wait(t, "link", func() bool { return len(r.phone.Rec().Links) == 1 })
+	r.c.SendText("some words")
+	r.wait(t, "clip", func() bool { return r.phone.Clipboard() == "some words" })
+	r.prefs.Set("sendToPhone", false)
+	r.c.SendText("https://example.org/b")
+	time.Sleep(300 * time.Millisecond)
+	if len(r.phone.Rec().Links) != 1 {
+		t.Fatal("sent with the switch off")
+	}
+}

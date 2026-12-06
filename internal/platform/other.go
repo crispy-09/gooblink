@@ -175,3 +175,13 @@ func (noWiFi) Leave(string)              {}
 
 // LegacyRunning: the legacy GoobLink exists only on macOS.
 func LegacyRunning() bool { return false }
+
+// RegisterServices: "Send to Phone" from other apps.
+//
+// Windows (planned): a "GoobLink (phone)" shortcut in the user's SendTo folder (shell:sendto) pointing at
+// `GoobLink.exe send <files…>`, which reaches the running app over the control channel; for packaged (MSIX)
+// installs, a share target (uap:ShareTarget in the manifest) for files and links instead.
+// Linux (planned): a desktop file with a MimeType of */* and `Exec=gooblink send %F` for file managers' "Open
+// With", plus Nautilus/Dolphin/Thunar actions (a .desktop service menu or a nautilus-python script) calling the
+// same command; on Flatpak, the portal's file chooser for the same.
+func RegisterServices(files func([]string), text func(string)) error { return ErrUnsupported }
