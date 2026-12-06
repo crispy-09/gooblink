@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">GoobLink</string>
+    <string name="send_to_mac">Send to Mac</string>
+    <string name="send_clipboard">Clipboard to Mac</string>
+    <string name="clip_watcher_label">GoobLink clipboard</string>
+    <string name="clip_watcher_description">Sends what you copy on this phone to your Mac without opening GoobLink. It notices when something is copied (a tap on Copy or Cut, or the system\'s copied preview, which it recognises by looking at which system window appeared) and then reads the clipboard. It doesn\'t read or keep anything else from the screen. Passwords and anything copied in a password manager are never sent.</string>
+    <string name="open_on_mac">Open on Mac</string>
+    <string name="send_file_to_mac">Send File to Mac</string>
+</resources>

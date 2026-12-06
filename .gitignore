@@ -8,3 +8,15 @@ build/darwin/Assets.car
 .wails
 /gooblink
 /GoobLink
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+android/**/*.iml
+*.apk
+*.aab
+*.jks
+*.keystore
+google-services.json
