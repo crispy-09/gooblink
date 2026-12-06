@@ -527,7 +527,9 @@ func (p *Plugin) fromBar(m Msg) {
 	}
 }
 
-// askReply asks GoobBar for a line of text (its own panel; the keystrokes never come here) and sends it.
+// askReply asks GoobBar for a line of text and sends it. The reply is typed on the Touch Bar itself, in GoobBar's
+// own line (the press on Reply is the touch GoobBar wants before it takes the keyboard); the keystrokes never
+// come here.
 func (p *Plugin) askReply(b *banner) {
 	bar := p.bar
 	prompt := "Reply to " + b.app

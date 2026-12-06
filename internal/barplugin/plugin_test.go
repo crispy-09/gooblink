@@ -182,7 +182,7 @@ func TestNotificationBanner(t *testing.T) {
 	h.find("toast", func(m Msg) bool { return m["text"] == "Opened on the phone" })
 }
 
-// Quick reply: GoobBar's own panel asks; the text goes to GoobLink; a reply that couldn't go says so.
+// Quick reply: GoobBar asks on the bar itself; the text goes to GoobLink; a reply that couldn't go says so.
 func TestQuickReply(t *testing.T) {
 	notSent := false
 	h, l, _ := start(t, nil, func(m Msg) Msg {
