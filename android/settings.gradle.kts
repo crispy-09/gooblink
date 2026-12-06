@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "GoobLink"
-include(":app")
+include(":app", ":goobkit")
