@@ -20,7 +20,7 @@ type directLink struct {
 	pass    string
 	answer  chan proto.Msg
 	downGen int
-	holders int // the hotspot button (and later the phone's screen) holding the link up
+	holders int           // the hotspot button (and later the phone's screen) holding the link up
 	holdT   chan struct{} // closed to stop the hold's reminders
 }
 

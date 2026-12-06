@@ -134,7 +134,7 @@ type Link struct {
 
 	stop   chan struct{} // closed when Run's context ends
 	evMu   sync.Mutex
-	events []func()      // callbacks waiting for the dispatcher, in order
+	events []func() // callbacks waiting for the dispatcher, in order
 	evWake chan struct{}
 }
 
