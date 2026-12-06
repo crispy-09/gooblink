@@ -31,6 +31,7 @@ This folder is the **new desktop GoobLink**: one Go codebase for macOS, Windows 
 - **Window:** *Phone* (the same, larger, with labelled buttons; files dropped on it go to the phone) and the settings panes General, Notifications, Media, Clipboard, Focus, Continuity, Files, Screen (macOS), Pairing, Appearance. Every feature has its own switch; numbers sit next to their stepper arrows (lock delay, signal level, low-battery level).
 - **Ids:** bundle id, single-instance key and keychain service `dev.goob.link`; settings in `<config folder>/dev.goob.link/settings.json`. None of them is the legacy app's, so the two can't meet.
 - `GoobLink --move here|phone` hands the music over from a script.
+- **On the Touch Bar:** `scripts/bar-plugin-macos.sh --install` builds the plugin as `bin/GoobLink.goobplugin` (signed as `dev.goob.link.bar`) and copies it into GoobBar's Plugins folder; GoobBar starts it from its next start on. Seen on the user's Touch Bar: a notification from the real phone as a banner with ✕ and Clear. GoobLink's app doesn't install it by itself yet.
 - **From a script** (reaches the running app over the control channel; exit 0 done, 1 not done, 2 a mistake in the command, 3 not running): `GoobLink --status [--json]`, `--login [on|off]`, `--ring`, `--phone-dnd on|off`, `--settings <pane>`, `--photo` (a photo from the phone's camera; prints the JPEG's path), `--dial <number>` (only with *Let other apps start a call* on, General; off by default) and `notify <title> [text]` (proposed, below).
 - **Send to Phone** (macOS): in the Services menu and on right-click › Services; files go to the phone, a link opens there, other text lands on its clipboard (its switch in Files). Windows (a SendTo shortcut, or a share target when packaged) and Linux (a desktop file and file-manager actions) are planned in `internal/platform/other.go`.
 - **While the older app runs** the new one keeps off the phone ("held") and says so; see `docs/migration.md`.
@@ -99,6 +100,5 @@ Mirroring, Send to Phone and the media/Bluetooth layers on Windows and Linux; Go
 - Drag a file onto the menu bar icon to send it.
 - Show which route a file took (Wi-Fi, Bluetooth) in its notice.
 - The panel as a place to open ten times a day: unread count on the icon, the last three notifications collapsed to one line each with a swipe to clear, "Send clipboard to phone" when the clipboard has a file or picture, the phone's screen one tap away when scrcpy is there.
-- GoobLink starting `gooblinkbar` itself when GoobBar runs and the Touch Bar switch is on, or installing it as a `.goobplugin` in GoobBar's Plugins folder.
 - Transfer progress on the bar as a progress item in a short takeover for big files, instead of toasts.
 - Read the phone's signal on Windows through WinRT's `BluetoothLEDevice` directly, outside tinygo bluetooth.
