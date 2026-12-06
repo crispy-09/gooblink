@@ -21,6 +21,8 @@
   import Continuity from './panes/Continuity.svelte'
   import Files from './panes/Files.svelte'
   import Pairing from './panes/Pairing.svelte'
+  import Screen from './panes/Screen.svelte'
+  import MonitorSmartphone from '@lucide/svelte/icons/monitor-smartphone'
   import { view } from './lib/link.svelte.js'
 
   const panes = [
@@ -32,6 +34,7 @@
     { id: 'focus', label: 'Focus', icon: Moon, tint: 'indigo', component: Focus, settings: true },
     { id: 'continuity', label: 'Continuity', icon: Lock, tint: 'blue', component: Continuity, settings: true },
     { id: 'files', label: 'Files', icon: Folder, tint: 'green', component: Files, settings: true },
+    ...(System.IsMac() ? [{ id: 'screen', label: 'Screen', icon: MonitorSmartphone, tint: 'teal', component: Screen, settings: true }] : []),
     { id: 'pairing', label: 'Pairing', icon: Bluetooth, tint: 'blue', component: Pairing, settings: true },
     { id: 'appearance', label: 'Appearance', icon: Paintbrush, tint: 'purple', component: AppearancePane, settings: true },
   ]

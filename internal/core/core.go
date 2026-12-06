@@ -63,6 +63,7 @@ type Config struct {
 	System    platform.System
 	Banners   platform.Banners
 	WiFi      platform.WiFi
+	Mirror    Mirrorer // nil: no phone screen in a window
 	// Held says why GoobLink must keep off the phone now ("" when it needn't): the legacy app running.
 	Held  func() string
 	Media MediaSource // nil: no music on the computer
@@ -148,10 +149,11 @@ type Core struct {
 	callOn        bool
 	pausedForCall bool
 
-	presence presence
-	clip     clipState
-	media    mediaState
-	direct   directLink
+	presence  presence
+	clip      clipState
+	media     mediaState
+	direct    directLink
+	adbAnswer chan proto.Msg
 }
 
 // New makes the core; Start runs it.
@@ -210,6 +212,9 @@ func (c *Core) Start(ctx context.Context) {
 			case <-t.C:
 			case <-ctx.Done():
 				c.tr.Close()
+				if c.cfg.Mirror != nil {
+					c.cfg.Mirror.StopAll() // the windows close with the app, as the legacy app's do
+				}
 				return
 			}
 		}
@@ -390,6 +395,8 @@ func (c *Core) handle(m proto.Msg) {
 		}
 	case "softap_state":
 		c.softapState(m)
+	case "adb_info":
+		c.adbInfo(m)
 	case "media", "art", "art_req", "mcmd", "handoff", "queue":
 		c.mediaMessage(m)
 	}

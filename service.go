@@ -66,14 +66,16 @@ func (l *Link) Unpair()         { l.core.Link().Unpair() }
 
 // ---- the phone ----
 
-func (l *Link) Ring(on bool)        { l.core.Ring(on) }
-func (l *Link) SetPhoneDND(on bool) { l.core.SetPhoneDND(on) }
-func (l *Link) SilenceCall()        { l.core.SilenceCall() }
-func (l *Link) LockPhone()          { l.core.LockPhone() }
-func (l *Link) SetHotspot(on bool)  { l.core.SetHotspot(on) }
-func (l *Link) ScreenshotPhone()    { l.core.ScreenshotPhone() }
-func (l *Link) SendLink(url string) { l.core.SendLink(url) }
-func (l *Link) Dismiss(key string)  { l.core.Dismiss(key) }
+func (l *Link) Ring(on bool)                     { l.core.Ring(on) }
+func (l *Link) SetPhoneDND(on bool)              { l.core.SetPhoneDND(on) }
+func (l *Link) SilenceCall()                     { l.core.SilenceCall() }
+func (l *Link) LockPhone()                       { l.core.LockPhone() }
+func (l *Link) SetHotspot(on bool)               { l.core.SetHotspot(on) }
+func (l *Link) ShowPhone(kind, pkg, name string) { l.core.ShowPhone(kind, pkg, name) }
+func (l *Link) CanMirror() bool                  { return l.core != nil && l.core.CanMirror() }
+func (l *Link) ScreenshotPhone()                 { l.core.ScreenshotPhone() }
+func (l *Link) SendLink(url string)              { l.core.SendLink(url) }
+func (l *Link) Dismiss(key string)               { l.core.Dismiss(key) }
 
 // Reply answers a notification; false when the phone is out of reach (the text is kept as a draft).
 func (l *Link) Reply(key, text string) bool { return l.core.Reply(key, text) }

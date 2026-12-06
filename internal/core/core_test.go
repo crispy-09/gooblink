@@ -18,6 +18,7 @@ import (
 	"gooblink/internal/core"
 	"gooblink/internal/heur"
 	"gooblink/internal/link"
+	"gooblink/internal/mirror"
 	"gooblink/internal/phonesim"
 	"gooblink/internal/platform"
 	"gooblink/internal/proto"
@@ -238,7 +239,7 @@ func newRig(t *testing.T, set map[string]any) *rig {
 	return newRigWith(t, set, phonesim.Options{Silence: 10 * time.Second}, nil)
 }
 
-func newRigWith(t *testing.T, set map[string]any, opt phonesim.Options, wifi platform.WiFi) *rig {
+func newRigWith(t *testing.T, set map[string]any, opt phonesim.Options, wifi platform.WiFi, mirrorer ...core.Mirrorer) *rig {
 	t.Helper()
 	key := proto.Random(32)
 	r := &rig{phone: phonesim.New(opt), prefs: core.NewMemPrefs(), notes: &notifier{},
@@ -257,6 +258,7 @@ func newRigWith(t *testing.T, set map[string]any, opt phonesim.Options, wifi pla
 		Addresses: func() []string { return []string{"127.0.0.1"} },
 		ClipEvery: 50 * time.Millisecond,
 		WiFi:      wifi,
+		Mirror:    firstOr(mirrorer),
 	})
 	r.prefs.On = r.c.SettingChanged
 	ctx, cancel := context.WithCancel(context.Background())
@@ -986,4 +988,101 @@ func TestSendToPhoneText(t *testing.T) {
 	if len(r.phone.Rec().Links) != 1 {
 		t.Fatal("sent with the switch off")
 	}
+}
+
+func firstOr(m []core.Mirrorer) core.Mirrorer {
+	if len(m) > 0 {
+		return m[0]
+	}
+	return nil
+}
+
+// fakeMirror stands in for scrcpy and adb (internal/mirror has its own tests with stub programs).
+type fakeMirror struct {
+	mu        sync.Mutex
+	devices   []string
+	reachable map[string]bool
+	tried     []string
+	launched  []string // serial, wireless
+	ends      []func(time.Duration, string)
+}
+
+func (f *fakeMirror) Available() bool { return true }
+func (f *fakeMirror) Devices() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.devices
+}
+func (f *fakeMirror) Reach(ips []string, port int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, ip := range ips {
+		t := fmt.Sprintf("%s:%d", ip, port)
+		f.tried = append(f.tried, t)
+		if f.reachable[t] {
+			return t
+		}
+	}
+	return ""
+}
+func (f *fakeMirror) Launch(serial string, r mirror.Request, wireless bool, ended func(time.Duration, string)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.launched = append(f.launched, fmt.Sprintf("%s %s %v", serial, r.Kind, wireless))
+	f.ends = append(f.ends, ended)
+	return nil
+}
+func (f *fakeMirror) StopAll() {}
+func (f *fakeMirror) state() ([]string, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.launched), slices.Clone(f.tried)
+}
+
+// The phone's screen: a cable first; then Wireless debugging on this network (its addresses here tried first);
+// then the phone's own network, held while the window is open and let go of when it closes.
+func TestShowPhoneRoutes(t *testing.T) {
+	// A cable.
+	fm := &fakeMirror{devices: []string{"adb-X._adb-tls-connect._tcp", "00AA11"}}
+	r := newRigWith(t, nil, phonesim.Options{Silence: 10 * time.Second}, nil, fm)
+	r.c.ShowPhone("camera", "", "")
+	r.wait(t, "cable", func() bool { l, _ := fm.state(); return len(l) == 1 && l[0] == "00AA11 camera false" })
+	if len(r.phone.Sent("adb_info")) != 0 {
+		t.Fatal("asked the phone with a cable there")
+	}
+
+	// Wireless debugging on this network.
+	w := &wifi{addr: "192.168.1.5"}
+	fm = &fakeMirror{reachable: map[string]bool{"192.168.1.20:41234": true}}
+	r = newRigWith(t, nil, phonesim.Options{Silence: 10 * time.Second, AdbPort: 41234, IPs: []string{"192.168.1.20", "100.64.0.9"}}, w, fm)
+	r.c.ShowPhone("screen", "", "")
+	r.wait(t, "wireless", func() bool { l, _ := fm.state(); return len(l) == 1 && l[0] == "192.168.1.20:41234 screen true" })
+	if _, tried := fm.state(); tried[0] != "192.168.1.20:41234" {
+		t.Fatal("the address on this network wasn't tried first:", tried)
+	}
+
+	// On mobile data: no port, so the phone's own network, and adb opened on it.
+	w = &wifi{addr: "192.168.1.5"}
+	fm = &fakeMirror{reachable: map[string]bool{"10.0.0.1:5555": true}}
+	r = newRigWith(t, nil, phonesim.Options{Silence: 10 * time.Second, Root: true, IPs: []string{"10.0.0.1", "100.64.0.9"}}, w, fm)
+	r.c.ShowPhone("app", "dev.example.maps", "Maps")
+	r.wait(t, "over the direct link", func() bool { l, _ := fm.state(); return len(l) == 1 && l[0] == "10.0.0.1:5555 app true" })
+	if _, tried := fm.state(); len(tried) != 1 {
+		t.Fatal("over the direct link, only its addresses:", tried)
+	}
+	time.Sleep(7 * time.Second) // past the 6 s a link stays for files: held while the window is open
+	if w.Address() != "10.0.0.2" {
+		t.Fatal("the direct link went down under an open window")
+	}
+	fm.mu.Lock()
+	end := fm.ends[0]
+	fm.mu.Unlock()
+	end(time.Minute, "")
+	r.wait(t, "let go of", func() bool { w.mu.Lock(); defer w.mu.Unlock(); return len(w.left) == 1 })
+
+	// Without root, nothing to fall back on: it says why.
+	fm = &fakeMirror{}
+	r = newRigWith(t, nil, phonesim.Options{Silence: 10 * time.Second}, &wifi{addr: "192.168.1.5"}, fm)
+	r.c.ShowPhone("screen", "", "")
+	r.wait(t, "told why", func() bool { return strings.Contains(r.c.Snapshot().Notice, "No direct link") })
 }

@@ -53,6 +53,9 @@ type Options struct {
 	ServiceGap time.Duration
 	// Root: the phone can start a network of its own (softap in root mode); without it, it says so.
 	Root bool
+	// AdbPort is the phone's Wireless debugging port (0: off); IPs its IPv4 addresses, as adb_info gives them.
+	AdbPort int
+	IPs     []string
 	// FoundButStuck: the phone is found but no connection ever completes (seen on macOS after waking, until
 	// Bluetooth is started afresh: Renew clears it).
 	FoundButStuck bool
@@ -898,7 +901,17 @@ func (p *Phone) handle(m proto.Msg) {
 	case "mac_snap":
 		p.rec.MacSnap = m
 	case "adb_info":
-		p.sendMsg(proto.M("adb_info", "port", 0, "ips", []any{}))
+		// Continuity.kt: the Wireless debugging port (0 when off, and always off on mobile data); with open, a
+		// rooted phone with no such port opens adb on 5555 on its own network.
+		port := p.opt.AdbPort
+		if port == 0 && m.Bool("open", false) && p.opt.Root {
+			port = 5555
+		}
+		ips := []any{}
+		for _, ip := range p.opt.IPs {
+			ips = append(ips, ip)
+		}
+		p.sendMsg(proto.M("adb_info", "port", port, "ips", ips))
 	case "dial":
 		p.rec.Dials = append(p.rec.Dials, m.Str("number")) // recorded only: the simulator never calls
 	case "photo_req":

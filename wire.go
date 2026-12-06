@@ -20,6 +20,7 @@ import (
 	"gooblink/internal/core"
 	"gooblink/internal/link"
 	"gooblink/internal/media"
+	"gooblink/internal/mirror"
 	"gooblink/internal/platform"
 )
 
@@ -139,6 +140,7 @@ func start(app *application.App, settings *Settings, ns *notifications.Notificat
 		cfg.Notifier = quietNotifier{}
 	} else {
 		cfg.Radio = ble.NewRadio()
+		cfg.Mirror = mirror.New("", "", cfg.Log) // never in the simulator: it would reach a real phone through adb
 		// The legacy app and this one can't share the phone (one LE connection, one pairing slot): while it runs,
 		// this one keeps off and says so.
 		cfg.Held = func() string {

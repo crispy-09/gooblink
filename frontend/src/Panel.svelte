@@ -7,6 +7,7 @@
   import { IconButton, Button, ProgressBar, onEscape } from '@goobkit/ui'
   import { Events, Window, System } from '@wailsio/runtime'
   import Wifi from '@lucide/svelte/icons/wifi'
+  import Video from '@lucide/svelte/icons/video'
   import BellRing from '@lucide/svelte/icons/bell-ring'
   import Moon from '@lucide/svelte/icons/moon'
   import Lock from '@lucide/svelte/icons/lock'
@@ -24,6 +25,8 @@
   const open = (pane) => Events.Emit('panel:open-main', pane)
   const ready = $derived(view.link?.phase === 'ready')
   const mac = System.IsMac()
+  let canMirror = $state(false)
+  Link.CanMirror().then((v) => (canMirror = v))
   onEscape(() => Window.Hide())
 </script>
 
@@ -60,6 +63,10 @@
       {/if}
       {#if settings.menuFiles}
         <IconButton icon={Upload} variant="round" label="Send files to the phone" disabled={!ready} onclick={() => Link.ChooseAndSend()} />
+      {/if}
+      {#if settings.mirror && settings.menuScreen && canMirror}
+        <IconButton icon={Smartphone} variant="round" label="Show the phone's screen" onclick={() => Link.ShowPhone('screen', '', '')} />
+        <IconButton icon={Video} variant="round" label="Show the phone's camera" onclick={() => Link.ShowPhone('camera', '', '')} />
       {/if}
       {#if settings.menuHotspot && mac}
         <IconButton icon={Wifi} variant="round" label={view.hotspot ? "Leave the phone's hotspot" : "Join the phone's hotspot"} pressed={view.hotspot} disabled={!ready} onclick={() => Link.SetHotspot(!view.hotspot)} />
