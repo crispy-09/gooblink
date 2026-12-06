@@ -12,6 +12,9 @@ import (
 	ms "goobkit/mediasource"
 
 	"gooblink/internal/core"
+	"gooblink/internal/link"
+	"gooblink/internal/phonesim"
+	"gooblink/internal/proto"
 )
 
 // A source served by GoobKit's own server in this process, with the development checker (same user only).
@@ -115,3 +118,79 @@ func TestConsumer(t *testing.T) {
 
 // Which consumer ids a source accepts is decided by signatures (check 2 and the hello's id against the signing
 // identifier); the development checker used here skips both, so that is tried with signed programs only.
+
+// ---- the core through a real media source ----
+
+type nopNotifier struct{}
+
+func (nopNotifier) Post(core.Notice) error { return nil }
+func (nopNotifier) Remove(...string)       {}
+
+type sys struct{}
+
+func (sys) ComputerName() string       { return "Test Computer" }
+func (sys) Battery() (int, bool, bool) { return 80, true, true }
+func (sys) RunShortcut(string) error   { return nil }
+func (sys) OpenURL(string) error       { return nil }
+func (sys) MarkDownloaded(string)      {}
+func (sys) Downloads() string          { return os.TempDir() }
+
+type keys struct{ k []byte }
+
+func (k *keys) Load() ([]byte, error) { return k.k, nil }
+func (k *keys) Save(b []byte) error   { k.k = b; return nil }
+func (k *keys) Delete() error         { k.k = nil; return nil }
+
+// A call on the phone pauses what plays here, through the media source contract, and playing resumes once the
+// call is over.
+func TestPauseForCallThroughSource(t *testing.T) {
+	src, h, dir := serve(t)
+	sources := New(Config{Folder: dir, Checker: ms.SameUserOnly(), Me: ms.ConsumerInfo{ID: "dev.gooblink.mac", Name: "GoobLink"},
+		Every: 100 * time.Millisecond})
+	key := proto.Random(32)
+	phone := phonesim.New(phonesim.Options{})
+	phone.SetKey(key)
+	prefs := core.NewMemPrefs()
+	prefs.Set("pauseForCalls", true)
+	c := core.New(core.Config{Radio: phone.Radio(), Keys: &keys{key}, Prefs: prefs, Notifier: nopNotifier{}, System: sys{},
+		Media: sources, Temp: t.TempDir(), Icons: t.TempDir(), Log: func(string) {},
+		Timing: link.Timing{Tick: 100 * time.Millisecond, Silence: 5 * time.Second, Ping: time.Second, Write: 2 * time.Second,
+			Prove: time.Second, Probe: time.Second, Retry: 50 * time.Millisecond}})
+	prefs.On = c.SettingChanged
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sources.Run(ctx)
+	c.Start(ctx)
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("waited in vain for %s", what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	wait("ready and playing here", func() bool {
+		m := c.Snapshot().Computer
+		return c.Link().Ready() && m != nil && m.Playing
+	})
+	got := func(typ string) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, cmd := range h.cmds {
+			if cmd.Type == typ {
+				return true
+			}
+		}
+		return false
+	}
+	phone.Post(phonesim.Notif{Key: "call", Pkg: "dev.example.dialer", App: "Phone", Title: "Incoming call", Call: true})
+	wait("paused for the call", func() bool { return got("pause") })
+	// The source reports itself paused, as a real player would.
+	tr := ms.Track{ID: "2", Title: "Second", Artist: "B", Duration: f(120)}
+	src.PublishState(ms.State{Playback: "paused", Track: &tr, Position: 31, PositionAt: ms.NowMs(), Rate: 0,
+		Can: ms.Can{Play: true, Pause: true}, LastActive: ms.NowMs()})
+	phone.Remove("call")
+	wait("playing again after the call", func() bool { return got("play") })
+}
