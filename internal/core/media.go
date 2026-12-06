@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"gooblink/internal/link"
 	"net/http"
 	"strings"
@@ -134,6 +135,7 @@ type mediaState struct {
 	phoneDelay   time.Duration // about how long a message takes to reach the phone: half of that round trip
 	moving       string        // a title asked of the phone's player; the computer pauses once it plays
 	movingUntil  time.Time
+	movingGen    int // which hand-over to the phone "moving" belongs to
 }
 
 func (c *Core) startMedia() {
@@ -371,6 +373,7 @@ func (c *Core) mediaMessage(m proto.Msg) {
 			late := m.Bool("req", false) && c.media.handoffAsked.IsZero()
 			c.media.handoffAsked = time.Time{}
 			c.mu.Unlock()
+			c.cfg.Log(fmt.Sprintf("hand-over here: the phone sent %d songs up next (queue shown by its player: %v)", len(m.List("queue")), m.Bool("exposed", true)))
 			if !late {
 				go c.takeFromPhone(queueItems(m.List("queue")), m.Bool("exposed", true))
 			}
@@ -427,6 +430,7 @@ func (c *Core) phoneMedia(m proto.Msg) {
 	}
 	if !c.media.pauseSent.IsZero() && !pm.Playing {
 		c.media.phoneDelay = min(400*time.Millisecond, max(40*time.Millisecond, time.Since(c.media.pauseSent)/2))
+		c.cfg.Log(fmt.Sprintf("hand-over here: the phone said it paused %d ms after the pause was sent", time.Since(c.media.pauseSent).Milliseconds()))
 		c.media.pauseSent = time.Time{}
 	}
 	c.s.PhoneMedia = pm
@@ -584,19 +588,38 @@ func (c *Core) takeFromPhone(queue []QueueItem, exposed bool) {
 	if c.s.PhoneMedia != nil && heur.SameSong(c.s.PhoneMedia.Title, pm.Title) {
 		pm = *c.s.PhoneMedia // the newest position the phone told
 	}
-	c.media.pauseSent = time.Now()
 	c.mu.Unlock()
-	c.PhoneCommand("pause", 0, "")
-	time.Sleep(wait) // about when the pause reaches the phone
-	if same {
-		if err := c.cfg.Media.Command(id, "seek", pm.now()); err != nil {
+	command := func(cmd string, v float64) {
+		if err := c.cfg.Media.Command(id, cmd, v); err != nil {
 			c.cfg.Log("a music command failed: " + err.Error())
 		}
 	}
-	if err := c.cfg.Media.Command(id, "play", 0); err != nil {
-		c.cfg.Log("a music command failed: " + err.Error())
+	// The moment the two change places, far enough ahead for the seek here and the pause's way to the phone.
+	t0 := time.Now()
+	at := t0.Add(max(swapLead, wait+100*time.Millisecond))
+	if same {
+		command("seek", pm.now()+at.Sub(t0).Seconds())
 	}
+	seeked := time.Since(t0)
+	time.Sleep(time.Until(at.Add(-wait))) // the pause arrives at the moment
+	c.mu.Lock()
+	c.media.pauseSent = time.Now()
+	c.mu.Unlock()
+	c.PhoneCommand("pause", 0, "")
+	time.Sleep(time.Until(at.Add(-swapOverlap))) // this computer starts a little before: a short overlap, never a gap
+	p0 := time.Now()
+	command("play", 0)
+	c.cfg.Log(fmt.Sprintf("hand-over here: seek took %d ms, pause sent %d ms before the moment, play sent %d ms before it and took %d ms",
+		seeked.Milliseconds(), wait.Milliseconds(), at.Sub(p0).Milliseconds(), time.Since(p0).Milliseconds()))
 }
+
+// swapLead is how far ahead a hand-over to this computer plans the change; swapOverlap how much earlier than the
+// phone's stop this computer starts (its player needs a moment before sound comes out, and a short overlap is
+// better than a gap).
+const (
+	swapLead    = 600 * time.Millisecond
+	swapOverlap = 150 * time.Millisecond
+)
 
 // playHere opens the phone's song (and what was up next) on a source here, from where the phone would be now,
 // playing or paused. It returns the source's id ("" when it couldn't) and whether the song opened is the one the
@@ -661,14 +684,20 @@ func (c *Core) MoveToPhone() {
 	}
 	c.mu.Lock()
 	c.media.moving, c.media.movingUntil = m.Title, time.Now().Add(15*time.Second)
+	c.media.movingGen++
+	gen := c.media.movingGen
 	c.mu.Unlock()
 	c.send(proto.M("mcmd", "cmd", "playsearch", "title", m.Title, "artist", m.Artist, "album", m.Album,
 		"pos", int64(m.Now()*1000), "playing", m.Playing, "pkg", pm.Pkg, "queue", queue))
+	c.cfg.Log(fmt.Sprintf("hand-over to the phone: %d songs up next sent along", len(queue)))
 	c.Say("Asking " + pm.App + " for " + m.Title + "…")
 	time.AfterFunc(15*time.Second, func() {
 		c.mu.Lock()
-		missed := c.media.moving == m.Title
-		c.media.moving = ""
+		// only this hand-over's: an earlier one's timer must not end a newer one of the same song
+		missed := c.media.movingGen == gen && c.media.moving == m.Title
+		if missed {
+			c.media.moving = ""
+		}
 		c.mu.Unlock()
 		if missed {
 			c.Say(pm.App + " didn't find " + m.Title)

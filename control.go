@@ -26,7 +26,7 @@ import (
 
 func isCommand(a string) bool {
 	switch a {
-	case "notify", "--ring", "--phone-dnd", "--settings", "--status", "--login", "--photo", "--dial":
+	case "notify", "--ring", "--phone-dnd", "--settings", "--status", "--login", "--photo", "--dial", "--move":
 		return true
 	}
 	return false
@@ -60,6 +60,11 @@ func request(args []string) (control.Msg, error) {
 		return control.Msg{"type": "login", "on": on}, err
 	case "--ring":
 		return control.Msg{"type": "ring"}, nil
+	case "--move":
+		if arg(1) != "here" && arg(1) != "phone" {
+			return nil, fmt.Errorf("--move takes here or phone")
+		}
+		return control.Msg{"type": "move", "to": arg(1)}, nil
 	case "--photo":
 		return control.Msg{"type": "photo"}, nil
 	case "--dial":
@@ -293,6 +298,19 @@ func (h *controlHandler) handle(m control.Msg, sub func([]string)) (control.Msg,
 		var out control.Msg
 		json.Unmarshal(b, &out)
 		return out, nil
+	case "move":
+		if !ready {
+			return nil, outOfReach
+		}
+		switch to, _ := m["to"].(string); to {
+		case "here":
+			go c.MoveToComputer()
+			return control.Msg{"said": "Moving the phone's music here"}, nil
+		case "phone":
+			go c.MoveToPhone()
+			return control.Msg{"said": "Moving this computer's music to the phone"}, nil
+		}
+		return nil, control.Errf("invalid", "to must be here or phone")
 	case "ring":
 		if !ready {
 			return nil, outOfReach
