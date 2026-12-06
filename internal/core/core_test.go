@@ -1,9 +1,12 @@
 package core_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,7 +79,7 @@ func (c *clipboard) Concealed() bool {
 	}
 	return v
 }
-func (c *clipboard) HasFiles() bool  { return false }
+func (c *clipboard) HasFiles() bool { return false }
 func (c *clipboard) PNG() ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -137,8 +140,8 @@ func (s *screen) Watch(onLock func(bool), onSleep, onWake func()) {
 	s.onLock, s.onSleep, s.onWake = onLock, onSleep, onWake
 	s.mu.Unlock()
 }
-func (s *screen) sleep() { s.mu.Lock(); f := s.onSleep; s.mu.Unlock(); f() }
-func (s *screen) wake()  { s.mu.Lock(); f := s.onWake; s.mu.Unlock(); f() }
+func (s *screen) sleep()     { s.mu.Lock(); f := s.onSleep; s.mu.Unlock(); f() }
+func (s *screen) wake()      { s.mu.Lock(); f := s.onWake; s.mu.Unlock(); f() }
 func (s *screen) count() int { s.mu.Lock(); defer s.mu.Unlock(); return s.locks }
 func (s *screen) userLocks() {
 	s.mu.Lock()
@@ -842,5 +845,36 @@ func TestPhoneMessagesAsKotlinSendsThem(t *testing.T) {
 	}
 	if negative == 0 {
 		t.Fatal("the simulator never sent a negative hash, as the phone does")
+	}
+}
+
+// PNGs are made smaller before they cross, as chosen; off sends them as they are.
+func TestPNGShrunkBeforeCrossing(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 600, 400))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(i*7 + i/2400)
+		if i%4 == 3 {
+			img.Pix[i] = 255
+		}
+	}
+	var b bytes.Buffer
+	(&png.Encoder{CompressionLevel: png.NoCompression}).Encode(&b, img)
+	p := filepath.Join(t.TempDir(), "shot.png")
+	os.WriteFile(p, b.Bytes(), 0o600)
+	for _, tc := range []struct{ mode, name string }{{"lossy", "shot.jpg"}, {"lossless", "shot.png"}, {"off", "shot.png"}} {
+		r := newRig(t, map[string]any{"imageShrink": tc.mode})
+		r.c.SendFiles([]string{p})
+		select {
+		case res := <-r.phone.FileResults():
+			if !res.OK || res.Name != tc.name || (tc.mode == "off") != (len(res.Data) == b.Len()) || len(res.Data) > b.Len() {
+				t.Fatalf("%s: %s %d bytes of %d", tc.mode, res.Name, len(res.Data), b.Len())
+			}
+			t.Logf("%s: %d → %d bytes", tc.mode, b.Len(), len(res.Data))
+		case <-time.After(8 * time.Second):
+			t.Fatal("nothing arrived")
+		}
+		if _, err := os.Stat(p); err != nil {
+			t.Fatal("the user's own file was removed")
+		}
 	}
 }

@@ -4,6 +4,11 @@
   import Toggle from '../parts/Toggle.svelte'
   import { settings, setSetting } from '../lib/settings.svelte.js'
   const mac = System.IsMac()
+  const shrink = [
+    { value: 'off', label: 'As they are' },
+    { value: 'lossless', label: 'Smaller, lossless' },
+    { value: 'lossy', label: 'Much smaller' },
+  ]
   const routes = [
     { value: 'auto', label: 'Best way' },
     { value: 'wifi', label: 'Wi-Fi' },
@@ -30,6 +35,13 @@
         description="A rooted phone starts a network of its own and this computer joins it while files cross, then goes back to its Wi-Fi."
         disabled={settings.transferRoute !== 'auto'} />
     {/if}
+  </SettingsGroup>
+
+  <SettingsGroup title="Pictures"
+    footer="For PNG pictures sent to the phone, copied ones included. Lossless repacks them without changing a pixel (a screenshot often comes out a third smaller); much smaller makes them a high-quality JPEG, around a tenth of the size, unless they have transparency.">
+    <SettingsRow title="PNG pictures, before sending">
+      <Segmented value={settings.imageShrink} options={shrink} label="PNG pictures, before sending" onchange={(v) => setSetting('imageShrink', v)} />
+    </SettingsRow>
   </SettingsGroup>
 
   <SettingsGroup title="While they cross">

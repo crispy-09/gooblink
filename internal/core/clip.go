@@ -34,7 +34,7 @@ var secretApps = []string{
 
 type clipState struct {
 	seq        int64
-	waitingSeq int64 // the clipboard's change count when the waiting copy was made
+	waitingSeq int64  // the clipboard's change count when the waiting copy was made
 	fromPhone  string // the last text that came from the phone (not to be sent back)
 	sent       string // the last text sent
 	waiting    string // a copy made while the phone couldn't take it
@@ -216,9 +216,7 @@ func (c *Core) sendClipImage(png []byte) {
 	}
 	f.Write(png)
 	f.Close()
-	if _, err := c.tr.SendFile(f.Name(), "Clipboard.png", true, true); err != nil {
-		os.Remove(f.Name())
-	}
+	c.sendFile(f.Name(), "Clipboard.png", true, true)
 }
 
 func fileHasData(path string) bool {

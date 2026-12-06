@@ -7,6 +7,7 @@ package core
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"gooblink/internal/link"
 	"gooblink/internal/platform"
 	"gooblink/internal/proto"
+	"gooblink/internal/slim"
 )
 
 // Prefs are the user's settings, with the defaults (Defaults) applied by the implementation.
@@ -61,8 +63,8 @@ type Config struct {
 	Banners   platform.Banners
 	WiFi      platform.WiFi
 	// Held says why GoobLink must keep off the phone now ("" when it needn't): the legacy app running.
-	Held func() string
-	Media     MediaSource // nil: no music on the computer
+	Held  func() string
+	Media MediaSource // nil: no music on the computer
 	// Folders: temporary files (copied pictures, photos), app icons from the phone.
 	Temp, Icons string
 	// Addresses for file transfers (nil: every network address).
@@ -518,11 +520,45 @@ func (c *Core) SendFiles(paths []string) {
 	}
 	for _, p := range paths {
 		name := filepath.Base(p)
-		if _, err := c.tr.SendFile(p, name, false, false); err != nil {
-			c.Say("Couldn't read " + name)
-			continue
-		}
 		c.Say("Sending " + name + "…")
+		go c.sendFile(p, name, false, false)
+	}
+}
+
+// sendFile sends one file; a PNG is first made smaller as chosen (Settings › Files), off the caller's goroutine
+// (a full-screen screenshot takes a second or so).
+func (c *Core) sendFile(path, name string, clip, temporary bool) {
+	if mode := c.cfg.Prefs.Str("imageShrink"); mode != slim.Off && strings.EqualFold(filepath.Ext(path), ".png") {
+		if data, err := os.ReadFile(path); err == nil {
+			if small, ext, err := slim.PNG(data, mode); err == nil {
+				dir := filepath.Join(c.cfg.Temp, "transfers")
+				os.MkdirAll(dir, 0o700)
+				if f, err := os.CreateTemp(dir, "slim-*"+ext); err == nil {
+					_, werr := f.Write(small)
+					f.Close()
+					if werr == nil {
+						c.cfg.Log(fmt.Sprintf("a picture was made %d%% smaller before sending (%s)", 100-100*len(small)/max(1, len(data)), mode))
+						if temporary {
+							os.Remove(path)
+						}
+						path, temporary = f.Name(), true
+						if ext == ".jpg" {
+							name = strings.TrimSuffix(name, filepath.Ext(name)) + ".jpg"
+						}
+					} else {
+						os.Remove(f.Name())
+					}
+				}
+			}
+		}
+	}
+	if _, err := c.tr.SendFile(path, name, clip, temporary); err != nil {
+		if temporary {
+			os.Remove(path)
+		}
+		if !clip {
+			c.Say("Couldn't read " + name)
+		}
 	}
 }
 
