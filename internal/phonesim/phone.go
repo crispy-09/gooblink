@@ -51,6 +51,8 @@ type Options struct {
 	// ServiceGap is how long the phone's service is gone after ChangeServices (200 ms): writes can't go through
 	// meanwhile (the radio holds them until it is back).
 	ServiceGap time.Duration
+	// Root: the phone can start a network of its own (softap in root mode); without it, it says so.
+	Root bool
 	// FoundButStuck: the phone is found but no connection ever completes (seen on macOS after waking, until
 	// Bluetooth is started afresh: Renew clears it).
 	FoundButStuck bool
@@ -146,6 +148,7 @@ type Records struct {
 	MacSnap   proto.Msg
 	MediaCmds []proto.Msg
 	Errors    []byte // ERR codes sent
+	Softap    []proto.Msg
 }
 
 // FileResult is a file that crossed, as the phone saw it.
@@ -884,8 +887,14 @@ func (p *Phone) handle(m proto.Msg) {
 	case "file_refused":
 		p.refused(m)
 	case "softap":
-		// No root on the simulated phone.
-		p.sendMsg(proto.M("softap_state", "on", false, "real", false, "ssid", "", "err", "This phone has no root"))
+		p.rec.Softap = append(p.rec.Softap, m)
+		if !p.opt.Root {
+			p.sendMsg(proto.M("softap_state", "on", false, "real", false, "ssid", "", "err", "This phone has no root"))
+		} else if m.Bool("on", false) {
+			p.sendMsg(proto.M("softap_state", "on", true, "err", "")) // Continuity.kt's root path: on, err
+		} else {
+			p.sendMsg(proto.M("softap_state", "on", false, "err", ""))
+		}
 	case "mac_snap":
 		p.rec.MacSnap = m
 	case "adb_info":

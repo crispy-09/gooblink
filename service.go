@@ -70,6 +70,7 @@ func (l *Link) Ring(on bool)        { l.core.Ring(on) }
 func (l *Link) SetPhoneDND(on bool) { l.core.SetPhoneDND(on) }
 func (l *Link) SilenceCall()        { l.core.SilenceCall() }
 func (l *Link) LockPhone()          { l.core.LockPhone() }
+func (l *Link) SetHotspot(on bool)  { l.core.SetHotspot(on) }
 func (l *Link) ScreenshotPhone()    { l.core.ScreenshotPhone() }
 func (l *Link) SendLink(url string) { l.core.SendLink(url) }
 func (l *Link) Dismiss(key string)  { l.core.Dismiss(key) }

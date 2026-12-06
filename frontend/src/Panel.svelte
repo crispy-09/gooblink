@@ -5,7 +5,8 @@
 -->
 <script>
   import { IconButton, Button, ProgressBar, onEscape } from '@goobkit/ui'
-  import { Events, Window } from '@wailsio/runtime'
+  import { Events, Window, System } from '@wailsio/runtime'
+  import Wifi from '@lucide/svelte/icons/wifi'
   import BellRing from '@lucide/svelte/icons/bell-ring'
   import Moon from '@lucide/svelte/icons/moon'
   import Lock from '@lucide/svelte/icons/lock'
@@ -22,6 +23,7 @@
 
   const open = (pane) => Events.Emit('panel:open-main', pane)
   const ready = $derived(view.link?.phase === 'ready')
+  const mac = System.IsMac()
   onEscape(() => Window.Hide())
 </script>
 
@@ -58,6 +60,9 @@
       {/if}
       {#if settings.menuFiles}
         <IconButton icon={Upload} variant="round" label="Send files to the phone" disabled={!ready} onclick={() => Link.ChooseAndSend()} />
+      {/if}
+      {#if settings.menuHotspot && mac}
+        <IconButton icon={Wifi} variant="round" label={view.hotspot ? "Leave the phone's hotspot" : "Join the phone's hotspot"} pressed={view.hotspot} disabled={!ready} onclick={() => Link.SetHotspot(!view.hotspot)} />
       {/if}
       {#if settings.menuScreenshot}
         <IconButton icon={Camera} variant="round" label="Screenshot of the phone to the clipboard" disabled={!ready} onclick={() => Link.ScreenshotPhone()} />

@@ -19,6 +19,7 @@ import (
 	"gooblink/internal/heur"
 	"gooblink/internal/link"
 	"gooblink/internal/phonesim"
+	"gooblink/internal/platform"
 	"gooblink/internal/proto"
 )
 
@@ -234,8 +235,13 @@ type rig struct {
 
 func newRig(t *testing.T, set map[string]any) *rig {
 	t.Helper()
+	return newRigWith(t, set, phonesim.Options{Silence: 10 * time.Second}, nil)
+}
+
+func newRigWith(t *testing.T, set map[string]any, opt phonesim.Options, wifi platform.WiFi) *rig {
+	t.Helper()
 	key := proto.Random(32)
-	r := &rig{phone: phonesim.New(phonesim.Options{Silence: 10 * time.Second}), prefs: core.NewMemPrefs(), notes: &notifier{},
+	r := &rig{phone: phonesim.New(opt), prefs: core.NewMemPrefs(), notes: &notifier{},
 		clip: &clipboard{seq: 1}, scr: &screen{}, media: newMedia(), dl: t.TempDir()}
 	r.phone.SetKey(key)
 	for k, v := range set {
@@ -250,6 +256,7 @@ func newRig(t *testing.T, set map[string]any) *rig {
 		Media:   r.media, Temp: t.TempDir(), Icons: t.TempDir(),
 		Addresses: func() []string { return []string{"127.0.0.1"} },
 		ClipEvery: 50 * time.Millisecond,
+		WiFi:      wifi,
 	})
 	r.prefs.On = r.c.SettingChanged
 	ctx, cancel := context.WithCancel(context.Background())
@@ -911,4 +918,57 @@ func TestOngoingNotificationWithProgress(t *testing.T) {
 	}
 	r.phone.Remove("dl")
 	r.wait(t, "gone", func() bool { return len(r.c.Snapshot().Notifs) == 0 })
+}
+
+// wifi stands in for joining networks (the real one takes the computer off its Wi-Fi: never run in tests).
+type wifi struct {
+	mu     sync.Mutex
+	addr   string
+	joined []string
+	left   []string
+}
+
+func (w *wifi) Address() string { w.mu.Lock(); defer w.mu.Unlock(); return w.addr }
+func (w *wifi) Join(ssid, _ string) error {
+	w.mu.Lock()
+	w.joined = append(w.joined, ssid)
+	w.addr = "10.0.0.2"
+	w.mu.Unlock()
+	return nil
+}
+func (w *wifi) Leave(ssid string) {
+	w.mu.Lock()
+	w.left = append(w.left, ssid)
+	w.addr = "192.168.1.5"
+	w.mu.Unlock()
+}
+
+// The hotspot button: the phone's network is joined and held (reminded with hold) until pressed again; a phone
+// without root says why.
+func TestHotspotButton(t *testing.T) {
+	w := &wifi{addr: "192.168.1.5"}
+	r := newRigWith(t, nil, phonesim.Options{Silence: 10 * time.Second, Root: true}, w)
+	r.c.SetHotspot(true)
+	r.wait(t, "on the hotspot", func() bool { return r.c.Snapshot().Hotspot })
+	r.wait(t, "held", func() bool {
+		for _, m := range r.phone.Rec().Softap {
+			if m.Bool("hold", false) && m.Bool("on", false) {
+				return true
+			}
+		}
+		return false
+	})
+	time.Sleep(7 * time.Second) // past the 6 s a direct link stays for files: a held one stays
+	if !r.c.Snapshot().Hotspot || w.Address() != "10.0.0.2" {
+		t.Fatal("the hotspot went down while held")
+	}
+	r.c.SetHotspot(false)
+	r.wait(t, "left", func() bool { w.mu.Lock(); defer w.mu.Unlock(); return len(w.left) == 1 })
+	if r.c.Snapshot().Hotspot {
+		t.Fatal("still shown on")
+	}
+
+	r2 := newRigWith(t, nil, phonesim.Options{Silence: 10 * time.Second}, &wifi{addr: "192.168.1.5"})
+	r2.c.SetHotspot(true)
+	r2.wait(t, "told why", func() bool { return strings.Contains(r2.c.Snapshot().Notice, "no root") })
 }

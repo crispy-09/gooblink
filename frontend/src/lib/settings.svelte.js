@@ -23,7 +23,7 @@ export const defaults = {
   receiveFiles: true, openLinks: true, directLink: true, imageShrink: 'lossless', transferRoute: 'auto', imageRoute: 'bluetooth', transferNotif: false,
   transferPanel: true,
   // panel buttons
-  menuRing: true, menuDND: true, menuLock: true, menuFiles: true, menuScreenshot: true, menuMusic: true,
+  menuRing: true, menuDND: true, menuLock: true, menuFiles: true, menuScreenshot: true, menuHotspot: false, menuMusic: true,
 }
 
 export const settings = $state({ ...defaults })
