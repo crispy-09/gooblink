@@ -124,6 +124,7 @@ type Phone struct {
 	peer      string      // what the computer's radio sees as this peripheral now
 	preferred string      // what the computer's radio was told to prefer
 	renews    int
+	liveSent  map[string]time.Time
 	out       []proto.Msg // every message the phone sent
 	stallAt   int         // bytes after which a Bluetooth data channel stops moving (0: never)
 }
@@ -189,7 +190,8 @@ func New(opt Options) *Phone {
 	p := &Phone{opt: opt, power: make(chan link.Power, 8), inRange: true, listening: true, rssi: -45,
 		battery: 80, awake: true, autoClip: true, sendNotifs: true, skipSilent: true, sendMedia: true,
 		sent: map[string]int32{}, l2cap: make(chan net.Conn, 4), outgoing: map[string]*outgoing{},
-		files: make(chan FileResult, 16), shots: map[string][]byte{}, inbox: make(chan func(), 65536), peer: opt.Peer}
+		files: make(chan FileResult, 16), shots: map[string][]byte{}, inbox: make(chan func(), 65536), peer: opt.Peer,
+		liveSent: map[string]time.Time{}}
 	go func() {
 		for f := range p.inbox {
 			f()
@@ -980,6 +982,13 @@ func (p *Phone) Post(n Notif) {
 		p.active[i] = n
 	} else {
 		p.active = append(p.active, n)
+	}
+	// NotifListener.kt sends an ongoing one at most every 3 s per key; updates in between are dropped.
+	if n.Live && !n.Call {
+		if last, ok := p.liveSent[n.Key]; ok && time.Since(last) < 3*time.Second {
+			return
+		}
+		p.liveSent[n.Key] = time.Now()
 	}
 	p.post(n, false)
 }

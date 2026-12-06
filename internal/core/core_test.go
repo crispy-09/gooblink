@@ -878,3 +878,37 @@ func TestPNGShrunkBeforeCrossing(t *testing.T) {
 		}
 	}
 }
+
+// An ongoing notification with progress: one quiet banner when it appears, then its line follows the progress
+// as far as the phone sends it (at most every 3 s per notification; updates in between never arrive).
+func TestOngoingNotificationWithProgress(t *testing.T) {
+	r := newRig(t, nil)
+	post := func(pc int) {
+		r.phone.Post(phonesim.Notif{Key: "dl", Pkg: "dev.example.files", App: "Files", Title: "Downloading", Text: "map.zip", Live: true, Progress: pc})
+	}
+	progress := func() int {
+		if s := r.c.Snapshot().Notifs; len(s) == 1 && s[0].Live {
+			return s[0].Progress
+		}
+		return -2
+	}
+	post(10)
+	r.wait(t, "banner", func() bool { _, ok := r.notes.find("phone.dl"); return ok })
+	if n, _ := r.notes.find("phone.dl"); n.Sound {
+		t.Fatal("an ongoing notification made a sound")
+	}
+	r.wait(t, "10", func() bool { return progress() == 10 })
+	post(40) // within 3 s: the phone doesn't send it
+	time.Sleep(500 * time.Millisecond)
+	if progress() != 10 {
+		t.Fatal("an update the phone throttles arrived")
+	}
+	time.Sleep(2700 * time.Millisecond)
+	post(100)
+	r.wait(t, "100", func() bool { return progress() == 100 })
+	if c := r.notes.count(); c != 1 {
+		t.Fatalf("%d banners for one download", c)
+	}
+	r.phone.Remove("dl")
+	r.wait(t, "gone", func() bool { return len(r.c.Snapshot().Notifs) == 0 })
+}

@@ -68,16 +68,17 @@ func (c *Core) gotNotif(m proto.Msg) {
 	if !haveIcon {
 		c.needIcon(pkg)
 	}
-	// A banner only for news: not for what was already there on connecting, not for an ongoing one updating,
-	// not again for the same content.
-	if old || n.Live || (had && shown == n.Hash) {
+	// A banner only for news: not for what was already there on connecting, not again for the same content, and
+	// for an ongoing one (a download, a timer) only when it first appears, without a sound; its updates change
+	// its line in the list (as the Swift app).
+	if old || (had && shown == n.Hash) || (n.Live && had) {
 		return
 	}
 	c.mu.Lock()
 	c.delivered[key] = n.Hash
 	dnd := c.s.DND
 	c.mu.Unlock()
-	quiet := p.Bool("quietWhenPhoneDND") && dnd && !call
+	quiet := (p.Bool("quietWhenPhoneDND") && dnd && !call) || n.Live
 	post := func() { c.postNotif(n, !quiet && p.Bool("notifSound")) }
 	// The same message may already be on screen from the app on this computer (the same chat app on both).
 	if p.Bool("skipMacCopies") && !call && c.cfg.Banners != nil && c.cfg.Banners.Allowed() {
