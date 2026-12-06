@@ -86,6 +86,7 @@ type Notif struct {
 	Live     bool     `json:"live"`
 	Progress int      `json:"progress"`
 	Icon     string   `json:"icon,omitempty"` // data: URL of the app's icon, when known
+	Draft    string   `json:"draft,omitempty"` // a reply that couldn't be sent while the phone was out of reach
 }
 
 // Action is one of a notification's buttons.
@@ -135,6 +136,7 @@ type Core struct {
 	s             Snapshot
 	noticeGen     int
 	icons         map[string]string // pkg → data URL
+	drafts        map[string]string // notification key → reply not yet sent
 	delivered     map[string]int64  // phone notification key → hash shown
 	callKeys      map[string]bool
 	callOn        bool
@@ -157,7 +159,7 @@ func New(cfg Config) *Core {
 	if cfg.ClipEvery == 0 {
 		cfg.ClipEvery = 500 * time.Millisecond
 	}
-	c := &Core{cfg: cfg, icons: map[string]string{}, delivered: map[string]int64{}, callKeys: map[string]bool{}}
+	c := &Core{cfg: cfg, icons: map[string]string{}, drafts: map[string]string{}, delivered: map[string]int64{}, callKeys: map[string]bool{}}
 	c.s = Snapshot{Battery: -1, Awake: true, ListenerOK: true, ComputerBat: -1, PhoneName: cfg.Prefs.Str("phoneName")}
 	c.link = link.New(link.Config{
 		Radio: cfg.Radio, Keys: cfg.Keys, Timing: cfg.Timing, Name: cfg.System.ComputerName,
@@ -219,6 +221,7 @@ func (c *Core) Snapshot() Snapshot {
 	s.Notifs = slices.Clone(s.Notifs)
 	for i := range s.Notifs {
 		s.Notifs[i].Icon = c.icons[s.Notifs[i].Pkg]
+		s.Notifs[i].Draft = c.drafts[s.Notifs[i].Key]
 	}
 	s.Apps = slices.Clone(s.Apps)
 	s.Sources = slices.Clone(s.Sources)

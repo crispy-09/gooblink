@@ -126,12 +126,19 @@ func (c *Core) notifGone(key string) {
 	c.mu.Lock()
 	c.s.Notifs = removeNotif(c.s.Notifs, key)
 	delete(c.delivered, key)
+	draft, hadDraft := c.drafts[key]
+	delete(c.drafts, key)
 	callEnded := false
 	if c.callKeys[key] {
 		delete(c.callKeys, key)
 		callEnded = len(c.callKeys) == 0
 	}
 	c.mu.Unlock()
+	if hadDraft {
+		// The conversation went away with an unsent reply on it: hand the text back rather than lose it.
+		c.setClipboard(draft)
+		c.Say("Your unsent reply is on the clipboard")
+	}
 	if c.cfg.Prefs.Bool("syncDismiss") {
 		c.cfg.Notifier.Remove(noticeID(key))
 	}
@@ -195,11 +202,31 @@ func (c *Core) Dismiss(key string) {
 }
 
 // Reply answers a notification with text, through the phone app's own reply.
-func (c *Core) Reply(key, text string) {
+// It reports false when the phone is out of reach: the reply is then kept as a draft on the notification
+// (the panel opens its reply field with the text in it) and the computer says it wasn't sent. Nothing typed
+// is ever dropped silently.
+func (c *Core) Reply(key, text string) bool {
 	if strings.TrimSpace(text) == "" {
-		return
+		return true
 	}
-	c.send(proto.M("notif_reply", "key", key, "text", text))
+	if c.link.TrySend(proto.M("notif_reply", "key", key, "text", text)) {
+		c.mu.Lock()
+		delete(c.drafts, key)
+		c.mu.Unlock()
+		c.changed()
+		return true
+	}
+	c.mu.Lock()
+	c.drafts[key] = text
+	name := orDefault(c.s.PhoneName, "The phone")
+	c.mu.Unlock()
+	c.changed()
+	c.Say("Reply not sent: " + name + " is out of reach")
+	if c.cfg.Notifier != nil {
+		go c.cfg.Notifier.Post(Notice{ID: "local.unsent." + key, Title: "Reply not sent",
+			Body: name + " is out of reach. Your reply is kept in GoobLink's panel; send it again when the phone is back."})
+	}
+	return false
 }
 
 // Act presses one of a notification's buttons.

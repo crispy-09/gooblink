@@ -309,6 +309,25 @@ func (l *Link) Send(m proto.Msg) {
 	})
 }
 
+// TrySend sends one message and reports whether it went out: false when the phone is out of reach, so
+// a caller holding something the user typed can say so and keep it.
+func (l *Link) TrySend(m proto.Msg) bool {
+	done := make(chan bool, 1)
+	l.do(func() {
+		ok := l.state.Phase == PhaseReady
+		if ok {
+			l.sealed(m)
+		}
+		done <- ok
+	})
+	select {
+	case ok := <-done:
+		return ok
+	case <-l.ctx.Done():
+		return false
+	}
+}
+
 // OpenChannel opens a Bluetooth data channel to the phone on the current connection (the phone said it listens
 // on psm). The session's silence rules are off while one is open. Close the channel when done.
 func (l *Link) OpenChannel(ctx context.Context, psm uint16) (io.ReadWriteCloser, error) {

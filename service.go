@@ -73,7 +73,8 @@ func (l *Link) LockPhone()             { l.core.LockPhone() }
 func (l *Link) ScreenshotPhone()       { l.core.ScreenshotPhone() }
 func (l *Link) SendLink(url string)    { l.core.SendLink(url) }
 func (l *Link) Dismiss(key string)     { l.core.Dismiss(key) }
-func (l *Link) Reply(key, text string) { l.core.Reply(key, text) }
+// Reply answers a notification; false when the phone is out of reach (the text is kept as a draft).
+func (l *Link) Reply(key, text string) bool { return l.core.Reply(key, text) }
 func (l *Link) Act(key string, i int)  { l.core.Act(key, i) }
 func (l *Link) OpenOnPhone(key string) { l.core.OpenOnPhone(key) }
 

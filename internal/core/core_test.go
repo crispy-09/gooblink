@@ -582,3 +582,40 @@ func TestNotifyPhoneIsOffByDefault(t *testing.T) {
 		t.Fatal("the phone objected to an unknown message")
 	}
 }
+
+func TestReplyOutOfReachIsKeptAndSaid(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.Post(phonesim.Notif{Key: "q", Pkg: "dev.example.chat", App: "Chat", Title: "Alex", Text: "Lunch?", CanReply: true})
+	r.wait(t, "listed", func() bool { return len(r.c.Snapshot().Notifs) == 1 })
+	r.phone.SetInRange(false)
+	r.wait(t, "down", func() bool { return !r.c.Link().Ready() })
+	if r.c.Reply("q", "On my way") {
+		t.Fatal("reply claimed to be sent while out of reach")
+	}
+	s := r.c.Snapshot()
+	if len(s.Notifs) != 1 || s.Notifs[0].Draft != "On my way" || !strings.Contains(s.Notice, "not sent") {
+		t.Fatalf("draft %+v notice %q", s.Notifs, s.Notice)
+	}
+	r.wait(t, "told", func() bool { _, ok := r.notes.find("local.unsent.q"); return ok })
+	r.phone.SetInRange(true)
+	r.wait(t, "back", func() bool { return r.c.Link().Ready() })
+	if !r.c.Reply("q", "On my way") {
+		t.Fatal("reply not sent once back")
+	}
+	r.wait(t, "replied", func() bool { return len(r.phone.Rec().Replies) == 1 })
+	if r.c.Snapshot().Notifs[0].Draft != "" {
+		t.Fatal("draft kept after sending")
+	}
+}
+
+func TestDraftHandedBackWhenConversationGoes(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.Post(phonesim.Notif{Key: "g", Pkg: "dev.example.chat", App: "Chat", Title: "Sam", Text: "?", CanReply: true})
+	r.wait(t, "listed", func() bool { return len(r.c.Snapshot().Notifs) == 1 })
+	r.phone.SetInRange(false)
+	r.wait(t, "down", func() bool { return !r.c.Link().Ready() })
+	r.c.Reply("g", "Later")
+	r.phone.Remove("g")
+	r.phone.SetInRange(true)
+	r.wait(t, "gone and handed back", func() bool { return len(r.c.Snapshot().Notifs) == 0 && r.clip.get() == "Later" })
+}

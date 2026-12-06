@@ -13,10 +13,14 @@
 
   let replying = $state('')
   let text = $state('')
-  function send(key) {
-    if (text.trim()) Link.Reply(key, text)
-    replying = ''
-    text = ''
+  // A reply that couldn't go (the phone out of reach) stays in the field and on the notification as a draft.
+  async function send(key) {
+    if (!text.trim()) return
+    if (await Link.Reply(key, text)) { replying = ''; text = '' }
+  }
+  function toggle(n) {
+    replying = replying === n.key ? '' : n.key
+    text = n.draft ?? ''
   }
   const list = $derived([...(view.notifs ?? [])].sort((a, b) => b.time - a.time))
 </script>
@@ -40,6 +44,9 @@
               {#each n.actions as a}<button class="act" onclick={() => Link.Act(n.key, a.i)}>{a.title}</button>{/each}
             </div>
           {/if}
+          {#if n.draft && replying !== n.key}
+            <button class="draft" onclick={() => toggle(n)}>Not sent: {n.draft}</button>
+          {/if}
           {#if replying === n.key}
             <form class="reply" onsubmit={(e) => { e.preventDefault(); send(n.key) }}>
               <TextField bind:value={text} placeholder="Reply" />
@@ -48,7 +55,7 @@
         </div>
         <div class="side">
           {#if !n.call}<IconButton icon={X} size="sm" label="Dismiss on the phone" onclick={() => Link.Dismiss(n.key)} />{/if}
-          {#if n.canReply}<IconButton icon={Reply} size="sm" label="Reply" onclick={() => { replying = replying === n.key ? '' : n.key; text = '' }} />{/if}
+          {#if n.canReply}<IconButton icon={Reply} size="sm" label="Reply" onclick={() => toggle(n)} />{/if}
           {#if settings.clickOpensOnPhone}<IconButton icon={ExternalLink} size="sm" label="Open on the phone" onclick={() => Link.OpenOnPhone(n.key)} />{/if}
         </div>
       </li>
@@ -71,6 +78,8 @@
   .acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
   .act { font: inherit; font-size: var(--text-sm); color: var(--accent-text); background: var(--fill); border: none; border-radius: var(--radius-full); padding: 2px var(--space-3); cursor: pointer; }
   .act:hover { background: var(--pressed); }
+  .draft { font: inherit; font-size: var(--text-sm); text-align: start; color: var(--text-2); background: none; border: none; padding: 0; margin-top: var(--space-1); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .draft:hover { color: var(--text); }
   .reply { margin-top: var(--space-2); }
   .side { display: flex; flex-direction: column; gap: 2px; flex: none; }
   .none { display: flex; align-items: center; justify-content: center; gap: var(--space-2); color: var(--text-2); margin-top: var(--space-6); }
