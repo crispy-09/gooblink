@@ -33,6 +33,8 @@
     <Toggle key="menuDND" title="Do Not Disturb on the phone" />
     <Toggle key="menuLock" title="Lock the phone" />
     <Toggle key="menuFiles" title="Send files" />
+    <Toggle key="menuScreen" title="The phone's screen in a window" disabled={!settings.mirror} description={settings.mirror ? '' : 'Turn on "Show the phone in a window" in Screen first.'} />
+    <Toggle key="menuCamera" title="The phone's camera in a window" disabled={!settings.mirror} />
     <Toggle key="menuScreenshot" title="Screenshot of the phone" description="Needs root on the phone." />
     {#if mac}<Toggle key="menuHotspot" title="The phone's hotspot" description="Gets this computer online through the phone: it joins the phone's own network until pressed again. Needs root on the phone." />{/if}
     <Toggle key="menuMusic" title="What's playing" />

@@ -67,6 +67,8 @@
       {/if}
       {#if settings.mirror && settings.menuScreen && canMirror}
         <IconButton icon={Smartphone} variant="round" label="Show the phone's screen" onclick={() => Link.ShowPhone('screen', '', '')} />
+      {/if}
+      {#if settings.mirror && settings.menuCamera && canMirror}
         <IconButton icon={Video} variant="round" label="Show the phone's camera" onclick={() => Link.ShowPhone('camera', '', '')} />
       {/if}
       {#if settings.menuHotspot && mac}
@@ -101,7 +103,7 @@
   .name { font-weight: var(--weight-semibold); font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .status { display: flex; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--text-sm); min-height: 18px; min-width: 0; }
   .say { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .actions { display: flex; gap: var(--space-3); padding: var(--space-1) var(--space-5) var(--space-5); }
+  .actions { display: flex; justify-content: center; gap: var(--space-3); padding: var(--space-1) var(--space-5) var(--space-5); }
   .notice { margin: 0 var(--space-5) var(--space-3); font-size: var(--text-sm); color: var(--text-2); }
   .transfer { padding: 0 var(--space-5) var(--space-3); }
   .list { flex: 1; min-height: 0; padding: 0 var(--space-3) var(--space-3); }

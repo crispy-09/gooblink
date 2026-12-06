@@ -25,7 +25,6 @@
   <SettingsGroup
     footer={'Shown in scrcpy' + (can ? '' : ' (not installed: brew install scrcpy)') + ', which reaches the phone through adb: a cable with USB debugging on, or Wireless debugging with the two on one network. Where neither works and the phone is rooted, a direct link is made for it (Files › Direct link) and held while the window is open. An app opened in a window runs on a display the phone makes up for it, so the phone\'s own screen stays as it is.'}>
     <Toggle key="mirror" title="Show the phone in a window" />
-    <Toggle key="menuScreen" title="Offer its screen and camera in the menu bar" disabled={!settings.mirror} />
     <SettingsRow title="Without a cable, prefer" description="Sharpness: full size, may stutter. Smoothness: a smaller picture, more frames.">
       <Segmented value={settings.mirrorQuality} options={quality} label="Without a cable, prefer" disabled={!settings.mirror}
         onchange={(v) => setSetting('mirrorQuality', v)} />

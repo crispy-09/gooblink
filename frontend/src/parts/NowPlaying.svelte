@@ -88,7 +88,7 @@
         </div>
       </div>
     {/if}
-    {#if here}{@render card(here, 'computer', '')}{/if}
+    {#if here}{@render card(here, 'computer', here.art)}{/if}
   </div>
   <Menu bind:open={playersOpen} anchor={playersAnchor} items={players} label="The phone's players" />
 {/if}

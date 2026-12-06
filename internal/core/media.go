@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"gooblink/internal/link"
+	"net/http"
+	"strings"
 	"time"
 
 	"gooblink/internal/heur"
@@ -37,6 +39,7 @@ type ComputerMedia struct {
 	Playing  bool      `json:"playing"`
 	Rate     float64   `json:"rate"`
 	ArtID    string    `json:"-"`
+	Art      string    `json:"art,omitempty"` // data: URL of the cover, for the window and the panel
 }
 
 // Now is the position now.
@@ -120,6 +123,8 @@ type mediaState struct {
 	artSource    string
 	artID        string
 	phoneArt     map[string]string
+	hereArtKey   string      // source and artwork id of the cover shown for this computer's music
+	hereArt      string      // its data: URL, "" until fetched
 	left         *PhoneMedia // what the phone played when it was last heard
 	leftQueue    []QueueItem
 	handoffAsked time.Time
@@ -209,6 +214,30 @@ func artHash(source, artID string) string {
 	return hex.EncodeToString(h[:8])
 }
 
+// fetchHereArt gets the cover of this computer's music for the window and the panel.
+func (c *Core) fetchHereArt(source, artID string) {
+	b, err := c.cfg.Media.Artwork(source, artID)
+	if err != nil || len(b) == 0 {
+		return
+	}
+	kind := http.DetectContentType(b)
+	if !strings.HasPrefix(kind, "image/") {
+		return
+	}
+	url := "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(b)
+	c.mu.Lock()
+	if c.media.hereArtKey != source+"\x00"+artID {
+		c.mu.Unlock()
+		return
+	}
+	c.media.hereArt = url
+	if c.s.Computer != nil {
+		c.s.Computer.Art = url
+	}
+	c.mu.Unlock()
+	c.changed()
+}
+
 func (c *Core) resendMedia() { c.pushMedia(true) }
 
 // pushMedia tells the phone what plays here when that changed (or the position drifted from what it would
@@ -221,13 +250,23 @@ func (c *Core) pushMedia(force bool) {
 	sources := c.cfg.Media.Sources()
 	c.mu.Lock()
 	c.s.Sources = sources
+	fetch := false
 	if ok {
 		mm := m
+		if key := m.Source + "\x00" + m.ArtID; key == c.media.hereArtKey {
+			mm.Art = c.media.hereArt
+		} else {
+			c.media.hereArtKey, c.media.hereArt = key, ""
+			fetch = m.ArtID != ""
+		}
 		c.s.Computer = &mm
 	} else {
 		c.s.Computer = nil
 	}
 	c.mu.Unlock()
+	if fetch {
+		go c.fetchHereArt(m.Source, m.ArtID)
+	}
 	c.changed()
 	if !c.ready() {
 		c.mu.Lock()
