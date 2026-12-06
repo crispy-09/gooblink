@@ -20,10 +20,12 @@
   <header>
     <h1>{view.phoneName || 'Phone'}</h1>
     <p class="status">
-      {phaseText(view)}
-      {#if ready && view.battery >= 0} · <Battery level={view.battery} charging={view.charging} />{/if}
-      {#if ready && view.signal != null} · signal {view.signal} dBm{/if}
-      {#if ready && view.dnd} · Do Not Disturb{/if}
+      {#if view.notice}<span role="status">{view.notice}</span>{:else}
+        {phaseText(view)}
+        {#if ready && view.battery >= 0} · <Battery level={view.battery} charging={view.charging} />{/if}
+        {#if ready && view.signal != null} · signal {view.signal} dBm{/if}
+        {#if ready && view.dnd} · Do Not Disturb{/if}
+      {/if}
     </p>
   </header>
 
@@ -40,7 +42,6 @@
       <Button icon={Upload} disabled={!ready} onclick={() => Link.ChooseAndSend()}>Send files</Button>
       <Button icon={Camera} disabled={!ready} onclick={() => Link.ScreenshotPhone()}>Screenshot</Button>
     </div>
-    {#if view.notice}<p class="notice" role="status">{view.notice}</p>{/if}
     {#if view.transfer}
       <ProgressBar value={view.transfer.fraction} label={(view.transfer.sending ? 'Sending ' : 'Receiving ') + view.transfer.name}
         detail={view.transfer.secondsLeft >= 0 ? `${view.transfer.secondsLeft} s left` : ''} />
@@ -56,7 +57,7 @@
   .phone { height: 100%; overflow: auto; padding: var(--space-8) var(--space-8) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
   h1 { margin: 0; font-size: var(--text-2xl); font-weight: var(--weight-semibold); }
   h2 { margin: var(--space-3) 0 0; font-size: var(--text-md); font-weight: var(--weight-semibold); }
-  .status { margin: var(--space-1) 0 0; color: var(--text-2); display: flex; align-items: center; gap: var(--space-1); }
+  .status { margin: var(--space-1) 0 0; color: var(--text-2); display: flex; align-items: center; gap: var(--space-1); min-height: 20px; }
   .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .notice, .dim { margin: 0; color: var(--text-2); }
   .phone :global(.playing) { padding: 0; }

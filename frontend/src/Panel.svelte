@@ -36,9 +36,10 @@
     <div class="who">
       <span class="name">{view.phoneName || 'Phone'}</span>
       <span class="status">
-        {phaseText(view)}
-        {#if ready && view.battery >= 0}<Battery level={view.battery} charging={view.charging} />{/if}
-        {#if ready && view.signal != null}<span class="dim">{view.signal} dBm</span>{/if}
+        {#if view.notice}<span class="say" role="status">{view.notice}</span>{:else}
+          {phaseText(view)}
+          {#if ready && view.battery >= 0}<Battery level={view.battery} charging={view.charging} />{/if}
+        {/if}
       </span>
     </div>
     <IconButton icon={Settings} label="Settings" size="sm" onclick={() => open('general')} />
@@ -79,7 +80,6 @@
     {#if view.link?.phase === 'held'}
       <p class="notice" role="status">{view.link.reason}</p>
     {/if}
-    {#if view.notice}<p class="notice" role="status">{view.notice}</p>{/if}
     {#if view.transfer && settings.transferPanel}
       <div class="transfer">
         <ProgressBar value={view.transfer.fraction} label={(view.transfer.sending ? 'Sending ' : 'Receiving ') + view.transfer.name}
@@ -99,9 +99,9 @@
   .phone { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--fill); color: var(--accent); flex: none; }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .name { font-weight: var(--weight-semibold); font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .status { display: flex; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--text-sm); }
-  .dim { color: var(--text-3); }
-  .actions { display: flex; gap: var(--space-2); padding: 0 var(--space-5) var(--space-3); }
+  .status { display: flex; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--text-sm); min-height: 18px; min-width: 0; }
+  .say { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .actions { display: flex; gap: var(--space-3); padding: var(--space-1) var(--space-5) var(--space-5); }
   .notice { margin: 0 var(--space-5) var(--space-3); font-size: var(--text-sm); color: var(--text-2); }
   .transfer { padding: 0 var(--space-5) var(--space-3); }
   .list { flex: 1; min-height: 0; padding: 0 var(--space-3) var(--space-3); }

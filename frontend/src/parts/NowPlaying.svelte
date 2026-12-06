@@ -3,7 +3,7 @@
   side comes from media sources (GoobMusic and others); the phone's from its own player.
 -->
 <script>
-  import { IconButton, Menu } from '@goobkit/ui'
+  import { IconButton, Button, Menu } from '@goobkit/ui'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import MonitorDown from '@lucide/svelte/icons/monitor-down'
   import Play from '@lucide/svelte/icons/play'
@@ -12,7 +12,6 @@
   import SkipForward from '@lucide/svelte/icons/skip-forward'
   import Smartphone from '@lucide/svelte/icons/smartphone'
   import Monitor from '@lucide/svelte/icons/monitor'
-  import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left'
   import { view, Link, positionNow, clock } from '../lib/link.svelte.js'
   import { settings } from '../lib/settings.svelte.js'
 
@@ -63,12 +62,12 @@
         <IconButton icon={SkipBack} size="sm" label="Previous" onclick={() => Link.PhoneCommand('prev', 0, '')} />
         <IconButton icon={m.playing ? Pause : Play} size="sm" label={m.playing ? 'Pause' : 'Play'} onclick={() => Link.PhoneCommand(m.playing ? 'pause' : 'play', 0, '')} />
         <IconButton icon={SkipForward} size="sm" label="Next" onclick={() => Link.PhoneCommand('next', 0, '')} />
-        {#if settings.handoff}<IconButton icon={ArrowRightLeft} size="sm" label="Carry on on this computer" onclick={() => Link.MoveToComputer()} />{/if}
+        {#if settings.handoff}<span class="move"><Button icon={MonitorDown} size="sm" title="Carry on with this music on this computer" onclick={() => Link.MoveToComputer()}>Play here</Button></span>{/if}
       {:else}
         <IconButton icon={SkipBack} size="sm" label="Previous" onclick={() => Link.ComputerCommand('previous', 0)} />
         <IconButton icon={m.playing ? Pause : Play} size="sm" label={m.playing ? 'Pause' : 'Play'} onclick={() => Link.ComputerCommand(m.playing ? 'pause' : 'play', 0)} />
         <IconButton icon={SkipForward} size="sm" label="Next" onclick={() => Link.ComputerCommand('next', 0)} />
-        {#if settings.handoff && ready}<IconButton icon={ArrowRightLeft} size="sm" label="Carry on on the phone" onclick={() => Link.MoveToPhone()} />{/if}
+        {#if settings.handoff && ready}<span class="move"><Button icon={Smartphone} size="sm" title="Carry on with this music on the phone" onclick={() => Link.MoveToPhone()}>Play on phone</Button></span>{/if}
       {/if}
     </div>
   </div>
@@ -105,6 +104,7 @@
   .player { font: inherit; font-size: var(--text-sm); text-align: start; background: none; border: none; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
   .player:hover { color: var(--text); }
   .time { font-variant-numeric: tabular-nums; }
-  .buttons { display: flex; gap: 2px; flex: none; }
+  .buttons { display: flex; align-items: center; gap: 2px; flex: none; }
+  .move { margin-left: var(--space-2); display: inline-flex; }
   .compact .art { width: 36px; height: 36px; }
 </style>
