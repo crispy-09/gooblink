@@ -46,3 +46,8 @@ func TestDarwinSystem(t *testing.T) {
 	t.Logf("accessibility allowed: %v", NewBanners("GoobLink").Allowed())
 	t.Logf("wifi address known: %v", NewWiFi().Address() != "")
 }
+
+func TestLegacyDetection(t *testing.T) {
+	// Only reads the list of running apps. On the development Mac the legacy app runs, so this says true there.
+	t.Logf("legacy GoobLink running: %v", LegacyRunning())
+}

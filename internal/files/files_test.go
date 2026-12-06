@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -258,5 +259,88 @@ func TestWrongKeyAndCutOff(t *testing.T) {
 	entries, _ := os.ReadDir(r.dl)
 	if len(entries) != 0 {
 		t.Fatalf("left %d files", len(entries))
+	}
+}
+
+// Review 3: a phone that stalls mid-file over Bluetooth is given up on after the idle limit, and the stall doesn't
+// keep the link alive: only real traffic counts as hearing the phone.
+func TestStalledBluetoothTransfer(t *testing.T) {
+	old := *files.IdleLimit
+	*files.IdleLimit = 700 * time.Millisecond
+	defer func() { *files.IdleLimit = old }()
+	r := newRig(t)
+	r.route = files.RouteBluetooth
+	r.phone.StallChannels(40_000)
+	r.phone.ShareFile("stalls.bin", proto.Random(200_000), "")
+	res := r.result(t)
+	if res.OK {
+		t.Fatal("a stalled transfer finished")
+	}
+}
+
+func TestStalledChannelDoesNotKeepLinkAlive(t *testing.T) {
+	r := newRig(t)
+	r.route = files.RouteBluetooth
+	r.phone.StallChannels(40_000)
+	r.phone.ShareFile("stalls.bin", proto.Random(200_000), "")
+	time.Sleep(500 * time.Millisecond)
+	r.phone.Freeze() // and the phone answers nothing else either
+	deadline := time.Now().Add(8 * time.Second)
+	for r.l.Ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("an open, stalled channel kept the session up")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Review 7: a file id that isn't a UUID is refused before it names anything on disk.
+func TestFileIDMustBeUUID(t *testing.T) {
+	r := newRig(t)
+	for _, id := range []string{"/../../../../../../../../../tmp/x1", "../" + strings.Repeat("A", 33), strings.Repeat("Z", 36)} {
+		r.phone.SendMsg(proto.M("file_req", "id", id, "name", "x.bin", "size", 10, "mime", "application/octet-stream"))
+	}
+	time.Sleep(500 * time.Millisecond)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, m := range r.sent {
+		if m.T() == "file_go" || m.T() == "file_refused" {
+			t.Fatalf("answered a bad id: %v", m.T())
+		}
+	}
+}
+
+// Review 10: the Wi-Fi listener is there only for a transfer, only on the addresses offered, and closes after;
+// a Bluetooth-only transfer opens none.
+func TestListenerOnlyForATransfer(t *testing.T) {
+	r := newRig(t)
+	data := proto.Random(50_000)
+	path := filepath.Join(t.TempDir(), "w.bin")
+	os.WriteFile(path, data, 0o600)
+	r.tr.SendFile(path, "w.bin", false, false)
+	if pr := r.phoneResult(t); !pr.OK || pr.Via != "wifi" {
+		t.Fatalf("%+v", pr)
+	}
+	r.result(t)
+	r.mu.Lock()
+	offer := r.sent[len(r.sent)-1]
+	r.mu.Unlock()
+	if ips := offer.Strings("ips"); len(ips) != 1 || ips[0] != "127.0.0.1" {
+		t.Fatalf("offered %v", ips)
+	}
+	addr := net.JoinHostPort("127.0.0.1", strconv.FormatInt(offer.Int("port", 0), 10))
+	time.Sleep(100 * time.Millisecond)
+	if c, err := net.DialTimeout("tcp", addr, 300*time.Millisecond); err == nil {
+		c.Close()
+		t.Fatal("still listening after the transfer")
+	}
+	r.route = files.RouteBluetooth
+	r.tr.SendFile(path, "w.bin", false, false)
+	r.phoneResult(t)
+	r.mu.Lock()
+	offer = r.sent[len(r.sent)-1]
+	r.mu.Unlock()
+	if offer.Int("port", 0) != 0 || len(offer.Strings("ips")) != 0 {
+		t.Fatalf("Bluetooth-only offer listened: %v", offer)
 	}
 }

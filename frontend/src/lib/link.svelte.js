@@ -22,6 +22,7 @@ export function phaseText(v) {
     case 'needsRepair': return 'Needs pairing again'
     case 'unpaired': return 'Not paired'
     case 'off': return v.link?.reason || 'Bluetooth is off'
+    case 'held': return 'Paused while the older GoobLink runs'
     default: return ''
   }
 }

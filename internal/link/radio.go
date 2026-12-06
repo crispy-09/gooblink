@@ -69,5 +69,16 @@ type ChannelOpener interface {
 	OpenChannel(ctx context.Context, psm uint16) (io.ReadWriteCloser, error)
 }
 
+// Identified is a pipe that knows which peripheral it is connected to (the system's identifier for it).
+type Identified interface {
+	Peer() string
+}
+
+// Preferring is a radio that can be told which peripheral to try first: the one of the last proven session, so
+// that something else advertising the service isn't picked before the phone.
+type Preferring interface {
+	Prefer(peer string)
+}
+
 // ErrNoChannel is returned where data channels aren't available.
 var ErrNoChannel = errors.New("no Bluetooth data channel on this system")

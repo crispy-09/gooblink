@@ -97,6 +97,7 @@ type PhoneMedia struct {
 	Sel      string         `json:"sel"`
 	Search   bool           `json:"search"`
 	Queue    bool           `json:"queue"`
+	Volume   float64        `json:"volume"` // the phone's music volume, 0–1 (-1 unknown)
 }
 
 // PhoneSession is a player on the phone.
@@ -365,7 +366,12 @@ func (c *Core) phoneMedia(m proto.Msg) {
 	pm := &PhoneMedia{Pkg: m.Str("pkg"), App: m.Str("app"), Title: m.Str("title"), Artist: m.Str("artist"), Album: m.Str("album"),
 		Duration: float64(m.Int("dur", 0)) / 1000, Position: float64(m.Int("pos", 0)) / 1000, At: time.Now(),
 		Playing: m.Bool("playing", false), Rate: m.Float("rate", 1), ArtHash: m.Str("art"), Sel: m.Str("sel"),
-		Search: m.Bool("search", false), Queue: m.Bool("queue", false)}
+		Search: m.Bool("search", false), Queue: m.Bool("queue", false), Volume: m.Float("vol", -1)}
+	if !pm.Playing {
+		pm.Rate = 0 // the phone sends 0.0 when paused
+	} else if pm.Rate <= 0 {
+		pm.Rate = 1
+	}
 	for _, s := range m.List("sessions") {
 		pm.Sessions = append(pm.Sessions, PhoneSession{Pkg: s.Str("pkg"), App: s.Str("app"), Playing: s.Bool("playing", false)})
 	}
@@ -388,15 +394,18 @@ func (c *Core) phoneMedia(m proto.Msg) {
 	}
 }
 
-// PhoneCommand is a button for the phone's music in the panel: play, pause, next, prev, seek (seconds), volume
-// (0–100), select (pkg).
+// PhoneCommand is a button for the phone's music in the panel: play, pause, toggle, next, prev, seek (seconds),
+// volume (0–1, sent as the phone's `vol`), select (pkg).
 func (c *Core) PhoneCommand(cmd string, value float64, pkg string) {
 	m := proto.M("mcmd", "cmd", cmd)
 	switch cmd {
 	case "seek":
 		m["pos"] = int64(value * 1000)
-	case "volume":
-		m["v"] = value
+	case "volume", "vol":
+		if value > 1 {
+			value /= 100
+		}
+		m["cmd"], m["v"] = "vol", min(1, max(0, value))
 	case "select":
 		m["pkg"] = pkg
 	}
@@ -405,19 +414,24 @@ func (c *Core) PhoneCommand(cmd string, value float64, pkg string) {
 
 // A button pressed on the phone for the computer's music.
 func (c *Core) phoneCommand(m proto.Msg) {
+	// What the phone sends (Media.kt): toggle from its own play button, play and pause from the shade's
+	// controls, next, prev, seek (pos in ms), select (pkg). It never sends a volume.
 	switch cmd := m.Str("cmd"); cmd {
+	case "toggle":
+		c.mu.Lock()
+		playing := c.s.Computer != nil && c.s.Computer.Playing
+		c.mu.Unlock()
+		if playing {
+			c.computerCommand("pause", 0)
+		} else {
+			c.computerCommand("play", 0)
+		}
 	case "play", "pause", "next":
 		c.computerCommand(cmd, 0)
 	case "prev":
 		c.computerCommand("previous", 0)
 	case "seek":
 		c.computerCommand("seek", float64(m.Int("pos", 0))/1000)
-	case "volume":
-		v := m.Float("v", 0)
-		if v > 1 {
-			v /= 100
-		}
-		c.computerCommand("setVolume", v)
 	case "select":
 		c.cfg.Prefs.Set("macMediaSource", m.Str("pkg"))
 	case "playsearch":

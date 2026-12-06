@@ -403,3 +403,153 @@ func TestSlowRadio(t *testing.T) {
 	r.l.Send(proto.M("clip", "text", text))
 	eventually(t, "clip over 20-byte packets", func() bool { return r.phone.Clipboard() == text })
 }
+
+// Review 2: a services change opens a real gap in which writes can't go through; what is sent meanwhile waits and
+// arrives whole, in order, and the session stays up.
+func TestServicesChangeGapLosesNothing(t *testing.T) {
+	r := newRig(t, proto.Random(32), phonesim.Options{ServiceGap: 150 * time.Millisecond, MTU: 23})
+	r.waitReady()
+	for i := 0; i < 5; i++ {
+		r.phone.ChangeServices()
+		text := strings.Repeat(string(rune('a'+i)), 400) // many 20-byte pieces, some in flight when the gap opens
+		r.l.Send(proto.M("clip", "text", text))
+		eventually(t, "clip after the change", func() bool { return r.phone.Clipboard() == text })
+	}
+	if r.logged("disconnected") || r.logged("write never confirmed") || len(r.phone.Rec().Errors) != 0 {
+		t.Fatal("a services change cost the session")
+	}
+}
+
+// Review 4: a full send queue drops whole messages before they are sealed, so the phone's counter stays in step.
+func TestFullQueueKeepsCountersInStep(t *testing.T) {
+	r := newRig(t, proto.Random(32), phonesim.Options{WriteDelay: time.Millisecond, MTU: 23, Silence: 20 * time.Second})
+	r.waitReady()
+	big := strings.Repeat("z", 400_000)
+	for i := 0; i < 14; i++ { // 5.6 MB into a 4 MiB queue
+		r.l.Send(proto.M("clip", "text", big))
+	}
+	eventually(t, "queue full", func() bool { return r.logged("send queue full") })
+	if len(r.phone.Rec().Errors) != 0 {
+		t.Fatal("the phone couldn't decrypt after a drop")
+	}
+}
+
+// Review 5: found but never connecting counts as stalled within 12 s of finding (here: Prove), and the second such
+// attempt starts Bluetooth afresh.
+func TestFoundButStuckRenews(t *testing.T) {
+	r := newRig(t, proto.Random(32), phonesim.Options{FoundButStuck: true})
+	eventually(t, "renewed", func() bool { return r.phone.Renews() >= 1 })
+	if !r.logged("connecting came to nothing (2 in a row)") {
+		t.Fatal("renewed without two stalls")
+	}
+	r.waitReady() // Renew cleared the stuck radio
+}
+
+// Review 8: callbacks may call back into the link, however many there are, and Send before Run doesn't panic.
+func TestCallbacksMaySendWithoutDeadlock(t *testing.T) {
+	early := link.New(link.Config{Radio: phonesim.New(phonesim.Options{}).Radio(), Keys: &memKeys{}})
+	early.Send(proto.M("ping")) // before Run: queued, no panic
+	r := &rig{t: t, phone: phonesim.New(phonesim.Options{Silence: 10 * time.Second}), keys: &memKeys{key: proto.Random(32)}}
+	r.phone.SetKey(r.keys.key)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var n sync.WaitGroup
+	n.Add(6000)
+	r.l = link.New(link.Config{Radio: r.phone.Radio(), Keys: r.keys, Timing: fast,
+		OnMessage: func(m proto.Msg) {
+			if m.T() == "apps" {
+				r.l.TrySend(proto.M("ping"))
+				n.Done()
+			}
+		}})
+	r.l.Run(ctx)
+	r.waitReady()
+	go func() {
+		for i := 0; i < 6000; i++ {
+			r.phone.SendMsg(proto.M("apps", "list", []any{}))
+		}
+	}()
+	done := make(chan struct{})
+	go func() { n.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("deadlocked")
+	}
+}
+
+// Review 10: the phone without a key (ERR 2) means pairing again, not reconnecting for ever.
+func TestNotPairedEndsInNeedsRepair(t *testing.T) {
+	r := newRig(t, proto.Random(32), phonesim.Options{})
+	r.waitReady()
+	r.phone.SetKey(nil)
+	r.phone.SetInRange(false)
+	r.phone.SetInRange(true)
+	eventually(t, "needs repair", func() bool { return r.phase() == link.PhaseNeedsRepair })
+	n := len(r.phone.FramesFromComputer())
+	time.Sleep(300 * time.Millisecond)
+	if len(r.phone.FramesFromComputer()) != n {
+		t.Fatal("kept trying")
+	}
+}
+
+// Review 10: something else advertising the service can't push the link to needs-repair: once the phone's own
+// peripheral is known, key errors from another one don't count, and the radio is told to prefer the phone.
+func TestImpostorCantForceRepair(t *testing.T) {
+	r := newRig(t, proto.Random(32), phonesim.Options{})
+	r.waitReady()
+	if r.phone.Preferred() != "sim-phone" {
+		t.Fatalf("radio told to prefer %q", r.phone.Preferred())
+	}
+	r.phone.SetPeer("impostor")
+	r.phone.SetKey(proto.Random(32)) // answers ERR 3, as an impostor would
+	r.phone.SetInRange(false)
+	r.phone.SetInRange(true)
+	eventually(t, "several refusals", func() bool { return len(r.phone.Rec().Errors) >= 5 })
+	if r.phase() == link.PhaseNeedsRepair {
+		t.Fatal("an impostor's errors forced needs-repair")
+	}
+}
+
+// Review 10: pairing doesn't time out on silence while both screens show the code.
+func TestPairingWaitsWhileComparingCodes(t *testing.T) {
+	r := newRig(t, nil, phonesim.Options{Silence: 10 * time.Second})
+	r.phone.StartPairing()
+	r.l.BeginPairing()
+	eventually(t, "code", func() bool { return r.l.State().Code != "" })
+	time.Sleep(4 * fast.Silence) // the user is reading the codes
+	if r.l.State().Phase != link.PhasePairing || r.l.State().Code == "" {
+		t.Fatalf("pairing gave up: %+v", r.l.State())
+	}
+	r.phone.ConfirmPairing()
+	r.l.ConfirmPairing()
+	r.waitReady()
+}
+
+// Review 11: while another app has the phone the link neither scans nor connects, says why, and starts when it
+// goes; one that appears while connected ends the session.
+func TestHeldWhileTheOtherAppRuns(t *testing.T) {
+	var mu sync.Mutex
+	held := "The older GoobLink app is using the phone."
+	key := proto.Random(32)
+	phone := phonesim.New(phonesim.Options{})
+	phone.SetKey(key)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	l := link.New(link.Config{Radio: phone.Radio(), Keys: &memKeys{key: key}, Timing: fast,
+		Held: func() string { mu.Lock(); defer mu.Unlock(); return held }})
+	l.Run(ctx)
+	eventually(t, "held", func() bool { return l.State().Phase == link.PhaseHeld && l.State().Reason != "" })
+	time.Sleep(300 * time.Millisecond)
+	if phone.Connected() || len(phone.FramesFromComputer()) != 0 {
+		t.Fatal("touched the phone while held")
+	}
+	mu.Lock()
+	held = ""
+	mu.Unlock()
+	eventually(t, "ready once released", func() bool { return l.Ready() })
+	mu.Lock()
+	held = "again"
+	mu.Unlock()
+	eventually(t, "held again", func() bool { return l.State().Phase == link.PhaseHeld && !phone.Connected() })
+}

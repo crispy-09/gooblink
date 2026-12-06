@@ -15,13 +15,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"net"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"gooblink/internal/link"
 	"gooblink/internal/proto"
@@ -48,6 +48,14 @@ type Options struct {
 	PairWindow time.Duration
 	// WriteDelay is added to every write the computer makes (a slow radio).
 	WriteDelay time.Duration
+	// ServiceGap is how long the phone's service is gone after ChangeServices (200 ms): writes can't go through
+	// meanwhile (the radio holds them until it is back).
+	ServiceGap time.Duration
+	// FoundButStuck: the phone is found but no connection ever completes (seen on macOS after waking, until
+	// Bluetooth is started afresh: Renew clears it).
+	FoundButStuck bool
+	// Peer is the system's identifier for this phone's peripheral ("sim-phone").
+	Peer string
 }
 
 // Phone is one simulated phone.
@@ -89,7 +97,7 @@ type Phone struct {
 	sendMedia   bool
 	blocked     []string
 	active      []Notif
-	sent        map[string]uint32
+	sent        map[string]int32
 	clipboard   string
 	lastFromMac string
 	lastClipAt  time.Time
@@ -110,6 +118,14 @@ type Phone struct {
 	outgoing map[string]*outgoing
 	files    chan FileResult
 	shots    map[string][]byte
+
+	inbox     chan func() // frames written by the computer, handled after the write is confirmed (as BleLink.kt)
+	gapUntil  time.Time   // the service is being found again until then
+	peer      string      // what the computer's radio sees as this peripheral now
+	preferred string      // what the computer's radio was told to prefer
+	renews    int
+	out       []proto.Msg // every message the phone sent
+	stallAt   int         // bytes after which a Bluetooth data channel stops moving (0: never)
 }
 
 // Records is what the computer asked the phone to do, and what arrived.
@@ -161,13 +177,24 @@ func New(opt Options) *Phone {
 	if opt.Silence == 0 {
 		opt.Silence = 40 * time.Second
 	}
+	if opt.ServiceGap == 0 {
+		opt.ServiceGap = 200 * time.Millisecond
+	}
+	if opt.Peer == "" {
+		opt.Peer = "sim-phone"
+	}
 	if opt.PairWindow == 0 {
 		opt.PairWindow = 2 * time.Minute
 	}
 	p := &Phone{opt: opt, power: make(chan link.Power, 8), inRange: true, listening: true, rssi: -45,
 		battery: 80, awake: true, autoClip: true, sendNotifs: true, skipSilent: true, sendMedia: true,
-		sent: map[string]uint32{}, l2cap: make(chan net.Conn, 4), outgoing: map[string]*outgoing{},
-		files: make(chan FileResult, 16), shots: map[string][]byte{}}
+		sent: map[string]int32{}, l2cap: make(chan net.Conn, 4), outgoing: map[string]*outgoing{},
+		files: make(chan FileResult, 16), shots: map[string][]byte{}, inbox: make(chan func(), 65536), peer: opt.Peer}
+	go func() {
+		for f := range p.inbox {
+			f()
+		}
+	}()
 	p.power <- link.PowerOn
 	go p.watchdog()
 	return p
@@ -181,7 +208,22 @@ func (p *Phone) Radio() link.Radio { return radio{p} }
 type radio struct{ p *Phone }
 
 func (r radio) Power() <-chan link.Power { return r.p.power }
-func (r radio) Renew()                   {}
+func (r radio) Renew() {
+	r.p.mu.Lock()
+	r.p.renews++
+	r.p.opt.FoundButStuck = false
+	r.p.mu.Unlock()
+}
+
+// Renews counts how often the computer started its Bluetooth afresh.
+func (p *Phone) Renews() int       { p.mu.Lock(); defer p.mu.Unlock(); return p.renews }
+func (r radio) Prefer(peer string) { r.p.mu.Lock(); r.p.preferred = peer; r.p.mu.Unlock() }
+
+// Preferred is the peripheral the computer's radio was told to look for first.
+func (p *Phone) Preferred() string { p.mu.Lock(); defer p.mu.Unlock(); return p.preferred }
+
+// SetPeer changes what the computer's radio sees as this peripheral (another device advertising the service).
+func (p *Phone) SetPeer(id string) { p.mu.Lock(); p.peer = id; p.mu.Unlock() }
 
 // SetComputerBluetooth changes what the computer's Bluetooth reports.
 func (p *Phone) SetComputerBluetooth(pw link.Power) { p.power <- pw }
@@ -206,7 +248,17 @@ func (r radio) Connect(ctx context.Context, found func()) (link.Pipe, error) {
 	if found != nil {
 		found()
 	}
-	pp := &pipe{p: p, notes: make(chan []byte, 16384), done: make(chan struct{}), changed: make(chan struct{}, 1)}
+	p.mu.Lock()
+	stuck := p.opt.FoundButStuck
+	p.mu.Unlock()
+	if stuck {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	p.mu.Lock()
+	peer := p.peer
+	p.mu.Unlock()
+	pp := &pipe{p: p, peer: peer, notes: make(chan []byte, 16384), done: make(chan struct{}), changed: make(chan struct{}, 1)}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -232,6 +284,7 @@ func (p *Phone) wakeScanners() {
 
 type pipe struct {
 	p       *Phone
+	peer    string
 	notes   chan []byte
 	done    chan struct{}
 	changed chan struct{}
@@ -246,6 +299,7 @@ func (pp *pipe) MaxWrite() int {
 
 func (p *Phone) mtu0() int { return p.opt.MTU }
 
+func (pp *pipe) Peer() string                     { return pp.peer }
 func (pp *pipe) Notifications() <-chan []byte     { return pp.notes }
 func (pp *pipe) Done() <-chan struct{}            { return pp.done }
 func (pp *pipe) ServicesChanged() <-chan struct{} { return pp.changed }
@@ -285,25 +339,50 @@ func (pp *pipe) Write(piece []byte) error {
 	if p.opt.WriteDelay > 0 {
 		time.Sleep(p.opt.WriteDelay)
 	}
+	// While the phone's service is being found again the radio holds the write (central_darwin.m does, for a
+	// bounded time), then writes it on the new characteristic.
+	for {
+		p.mu.Lock()
+		wait := time.Until(p.gapUntil)
+		p.mu.Unlock()
+		if wait <= 0 {
+			break
+		}
+		if wait > 5*time.Second {
+			return errors.New("the phone's service didn't come back")
+		}
+		time.Sleep(wait)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.dev != pp || pp.closed {
 		return errors.New("write not permitted")
 	}
-	if len(piece) > min(p.opt.MTU-3, 512) {
-		return errors.New("write too long for one packet") // a long write, which the phone refuses
+	// One ATT value: at most MTU-3 (514 at the largest MTU); longer would be a prepared write, which BleLink.kt
+	// refuses.
+	if len(piece) > min(p.opt.MTU-3, 514) {
+		return errors.New("write not permitted (prepared write)")
 	}
-	frames, err := p.framer.Feed(piece)
-	if err != nil {
-		p.dropLocked()
-		return nil
-	}
-	for _, f := range frames {
+	// BleLink.kt confirms the write first, then feeds the framer and handles the frames, in write order.
+	data := append([]byte(nil), piece...)
+	p.inbox <- func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
 		if p.dev != pp {
-			break // a frame handler ended the connection
+			return
 		}
-		p.fromComp = append(p.fromComp, proto.NewFrame(f.Type, f.Body))
-		p.onFrame(f.Type, f.Body)
+		frames, err := p.framer.Feed(data)
+		if err != nil {
+			p.dropLocked()
+			return
+		}
+		for _, f := range frames {
+			if p.dev != pp {
+				break // a frame handler ended the connection
+			}
+			p.fromComp = append(p.fromComp, proto.NewFrame(f.Type, f.Body))
+			p.onFrame(f.Type, f.Body)
+		}
 	}
 	return nil
 }
@@ -401,7 +480,21 @@ func (p *Phone) sendMsg(m proto.Msg) {
 	if !p.ready {
 		return
 	}
+	p.out = append(p.out, m)
 	p.sealed(m)
+}
+
+// Sent are the messages of type t the phone sent, in order.
+func (p *Phone) Sent(t string) []proto.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []proto.Msg
+	for _, m := range p.out {
+		if m.T() == t {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func (p *Phone) sealed(m proto.Msg) {
@@ -610,13 +703,25 @@ func (p *Phone) SetRSSI(v int) { p.mu.Lock(); p.rssi = v; p.mu.Unlock() }
 func (p *Phone) ChangeServices() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.dev != nil {
+	if p.dev == nil {
+		return
+	}
+	// The service is gone for a moment: writes wait until it is found again, then the computer hears of it.
+	p.gapUntil = time.Now().Add(p.opt.ServiceGap)
+	dev := p.dev
+	time.AfterFunc(p.opt.ServiceGap, func() {
 		select {
-		case p.dev.changed <- struct{}{}:
+		case dev.changed <- struct{}{}:
 		default:
 		}
-	}
+	})
 }
+
+// StallChannels makes Bluetooth data channels stop moving after n bytes (a phone stalled mid-file); 0 undoes it.
+func (p *Phone) StallChannels(n int) { p.mu.Lock(); p.stallAt = n; p.mu.Unlock() }
+
+// SendMsg sends any message to the computer, as the phone app would (for tests of odd input).
+func (p *Phone) SendMsg(m proto.Msg) { p.say(m) }
 
 // StopApp stops the phone app (its GATT server and advertising): the connection drops, nothing answers.
 func (p *Phone) StopApp() {
@@ -928,9 +1033,14 @@ func (p *Phone) post(n Notif, old bool) {
 			actions = append(actions, map[string]any{"i": i, "title": a})
 		}
 	}
-	h := fnv.New32a()
-	fmt.Fprint(h, n.Title, "\x00", n.Text, "\x00", n.Sub, "\x00", n.Actions, reply, n.Progress)
-	hash := h.Sum32() >> 1 // a Java int is signed: keep it positive and within range
+	// As NotifListener.kt: listOf(title, text, sub, actions.toString(), reply, progress).hashCode(), a signed
+	// 32-bit Java int (often negative).
+	aj, _ := json.Marshal(actions)
+	if len(actions) == 0 {
+		aj = []byte("[]")
+	}
+	hash := javaListHash(javaStringHash(n.Title), javaStringHash(n.Text), javaStringHash(n.Sub), javaStringHash(string(aj)),
+		int32(reply), int32(n.Progress))
 	if p.sent[n.Key] == hash {
 		return
 	}
@@ -1023,3 +1133,21 @@ func (p *Phone) ControlMac(cmd string, extra ...any) {
 
 // Share is "Open on Mac" from the phone's share sheet.
 func (p *Phone) Share(url string) { p.mu.Lock(); p.sendMsg(proto.M("open", "url", url)); p.mu.Unlock() }
+
+// javaStringHash is Java's String.hashCode (over UTF-16 code units).
+func javaStringHash(s string) int32 {
+	var h int32
+	for _, u := range utf16.Encode([]rune(s)) {
+		h = 31*h + int32(u)
+	}
+	return h
+}
+
+// javaListHash is Java's List.hashCode over elements' hashes (an Int's hash is itself).
+func javaListHash(hs ...int32) int32 {
+	h := int32(1)
+	for _, x := range hs {
+		h = 31*h + x
+	}
+	return h
+}

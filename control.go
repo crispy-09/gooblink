@@ -189,6 +189,8 @@ func statusText(r control.Msg) string {
 		line("Phone", phone+": out of reach")
 	case "unpaired":
 		line("Phone", "not paired")
+	case "held":
+		line("Phone", "paused: "+s.Reason)
 	case "needsRepair":
 		line("Phone", phone+": needs pairing again")
 	case "off":

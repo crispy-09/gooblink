@@ -8,6 +8,7 @@ int pf_pb_set_png(const void *data, int len);
 int pf_lock(void);
 double pf_idle(void);
 char *pf_front_app(void);
+int pf_app_running(const char *bundleID);
 void pf_watch(void);
 char *pf_computer_name(void);
 int pf_battery(int *level, int *charging);

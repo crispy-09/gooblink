@@ -20,16 +20,21 @@ import (
 const clipMax = 32000
 
 // Apps whose copies are never sent, whatever they mark them as.
+// The Swift app's list comes first, exactly; entries are only ever added below it, never dropped.
 var secretApps = []string{
-	"com.agilebits.onepassword", "com.1password.1password", "com.bitwarden.desktop", "com.lastpass.LastPass",
-	"com.dashlane.dashlanephonefinal", "org.keepassxc.keepassxc", "com.apple.keychainaccess", "com.apple.Passwords",
-	"in.sinew.Enpass-Desktop", "com.nordpass.macos.NordPass", "com.proton.pass",
+	// Features.swift
+	"com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.apple.keychainaccess", "com.apple.Passwords",
+	"org.keepassxc.keepassxc", "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal", "me.proton.pass.electron", "com.nordpass.macos.beta",
+	"in.sinew.Enpass-Desktop", "com.apple.systempreferences",
+	// added here
+	"com.agilebits.onepassword", "com.nordpass.macos.NordPass", "com.proton.pass", "com.apple.systemsettings",
 	// Windows and Linux executable names
 	"1password", "bitwarden", "keepassxc", "keepass",
 }
 
 type clipState struct {
 	seq        int64
+	waitingSeq int64 // the clipboard's change count when the waiting copy was made
 	fromPhone  string // the last text that came from the phone (not to be sent back)
 	sent       string // the last text sent
 	waiting    string // a copy made while the phone couldn't take it
@@ -86,6 +91,9 @@ func (c *Core) copied() {
 		return
 	}
 	cb := c.cfg.Clipboard
+	// The marks, the text and the change count are separate reads: if the clipboard changed between them, this
+	// look counts for nothing (the change is looked at on its own).
+	seq := cb.Seq()
 	if cb.Concealed() || cb.HasFiles() {
 		return
 	}
@@ -97,6 +105,9 @@ func (c *Core) copied() {
 		}
 	}
 	text, ok := cb.Text()
+	if cb.Seq() != seq {
+		return
+	}
 	if !ok {
 		if c.cfg.Prefs.Bool("clipImages") {
 			if png, ok := cb.PNG(); ok {
@@ -116,7 +127,7 @@ func (c *Core) copied() {
 	c.clip.copiedAt = time.Now()
 	if !c.ready() || !c.s.Awake {
 		// An asleep phone drops what it is sent: it gets it when it wakes.
-		c.clip.waiting = text
+		c.clip.waiting, c.clip.waitingSeq = text, seq
 		c.mu.Unlock()
 		return
 	}
@@ -129,17 +140,28 @@ func (c *Core) copied() {
 // phoneWoke sends a copy that waited for the phone.
 func (c *Core) phoneWoke() {
 	c.mu.Lock()
-	text, at := c.clip.waiting, c.clip.copiedAt
+	text, at, seq := c.clip.waiting, c.clip.copiedAt, c.clip.waitingSeq
 	if text == "" || !c.ready() {
 		c.mu.Unlock()
 		return
 	}
 	c.clip.waiting = ""
 	age := time.Since(at)
-	if age > 10*time.Minute || text == c.clip.fromPhone {
+	if age > 10*time.Minute || text == c.clip.fromPhone || text == c.clip.sent {
 		c.mu.Unlock()
 		return
 	}
+	c.mu.Unlock()
+	// As the Swift app: still switched on, and the clipboard still holds that copy (nothing copied or cleared
+	// since, and not marked secret now).
+	cb := c.cfg.Clipboard
+	if !c.cfg.Prefs.Bool("clipToPhone") || cb == nil || cb.Seq() != seq || cb.Concealed() {
+		return
+	}
+	if now, ok := cb.Text(); !ok || now != text || cb.Seq() != seq {
+		return
+	}
+	c.mu.Lock()
 	c.clip.sent = text
 	c.mu.Unlock()
 	c.send(proto.M("clip", "text", text, "age", max(age.Milliseconds(), 1)))

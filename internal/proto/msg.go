@@ -62,6 +62,8 @@ func (m Msg) Int(k string, def int64) int64 {
 		return int64(v)
 	case int64:
 		return v
+	case int32:
+		return int64(v)
 	case json.Number:
 		if i, err := v.Int64(); err == nil {
 			return i

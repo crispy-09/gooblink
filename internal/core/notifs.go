@@ -96,6 +96,9 @@ func (c *Core) gotNotif(m proto.Msg) {
 	go post()
 }
 
+// copyCodeHidden is the code button's title when notification content is hidden.
+const copyCodeHidden = "Copy Code"
+
 // The notification's id on this computer: "phone." and the phone's key.
 func noticeID(key string) string { return "phone." + key }
 
@@ -112,7 +115,11 @@ func (c *Core) postNotif(n Notif, sound bool) {
 		note.Actions = append(note.Actions, a.Title)
 	}
 	if code := heur.OneTimeCode(n.Title + " " + n.Text); code != "" && p.Bool("showCodes") {
-		note.Actions = append(note.Actions, "Copy "+code)
+		if p.Bool("hideContent") {
+			note.Actions = append(note.Actions, copyCodeHidden) // the code isn't shown, only copied
+		} else {
+			note.Actions = append(note.Actions, "Copy "+code)
+		}
 	}
 	if path := c.iconPath(n.Pkg); fileHasData(path) {
 		note.Icon = path
@@ -251,6 +258,18 @@ func (c *Core) Respond(id, action, text string) {
 		c.OpenOnPhone(key)
 	case action == "reply":
 		c.Reply(key, text)
+	case action == copyCodeHidden:
+		c.mu.Lock()
+		code := ""
+		for _, n := range c.s.Notifs {
+			if n.Key == key {
+				code = heur.OneTimeCode(n.Title + " " + n.Text)
+			}
+		}
+		c.mu.Unlock()
+		if code != "" {
+			c.setClipboard(code)
+		}
 	case strings.HasPrefix(action, "Copy "):
 		if code := strings.TrimPrefix(action, "Copy "); code != "" {
 			c.setClipboard(code)

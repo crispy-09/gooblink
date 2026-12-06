@@ -172,3 +172,6 @@ func NewWiFi() WiFi { return noWiFi{} }
 func (noWiFi) Address() string           { return "" }
 func (noWiFi) Join(string, string) error { return ErrUnsupported }
 func (noWiFi) Leave(string)              {}
+
+// LegacyRunning: the legacy GoobLink exists only on macOS.
+func LegacyRunning() bool { return false }

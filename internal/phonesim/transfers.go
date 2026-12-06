@@ -10,6 +10,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gooblink/internal/proto"
@@ -106,6 +107,12 @@ func (p *Phone) overBluetooth(id string) *conn {
 	p.mu.Unlock()
 	select {
 	case c := <-p.l2cap:
+		p.mu.Lock()
+		stall := p.stallAt
+		p.mu.Unlock()
+		if stall > 0 {
+			return &conn{&stalling{ReadWriteCloser: c, left: stall, closed: make(chan struct{})}, "bluetooth"}
+		}
 		return &conn{c, "bluetooth"}
 	case <-time.After(9 * time.Second):
 		return nil
@@ -226,4 +233,47 @@ func (p *Phone) goFile(m proto.Msg) {
 		p.mu.Unlock()
 		p.files <- FileResult{ID: id, Name: o.name, OK: ok, Via: c.via, Sent: true}
 	}()
+}
+
+// stalling is a data channel that stops moving after so many bytes, without closing.
+type stalling struct {
+	io.ReadWriteCloser
+	mu     sync.Mutex
+	left   int
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (s *stalling) budget(n int) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n = min(n, s.left)
+	s.left -= n
+	return n
+}
+
+func (s *stalling) Read(b []byte) (int, error) {
+	if n := s.budget(len(b)); n > 0 {
+		return s.ReadWriteCloser.Read(b[:n])
+	}
+	<-s.closed
+	return 0, io.EOF
+}
+
+func (s *stalling) Write(b []byte) (int, error) {
+	if n := s.budget(len(b)); n > 0 {
+		w, err := s.ReadWriteCloser.Write(b[:n])
+		if err != nil || w < len(b) {
+			<-s.closed
+			return w, io.ErrClosedPipe
+		}
+		return w, nil
+	}
+	<-s.closed
+	return 0, io.ErrClosedPipe
+}
+
+func (s *stalling) Close() error {
+	s.once.Do(func() { close(s.closed) })
+	return s.ReadWriteCloser.Close()
 }

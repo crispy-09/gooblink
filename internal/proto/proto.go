@@ -42,9 +42,12 @@ const MaxFrame = 1 << 20
 // MaxMessage is the largest JSON message that fits a DATA frame once sealed.
 const MaxMessage = MaxFrame - 1 - TagSize
 
+// HeaderSize is a frame's length and type in front of its body.
+const HeaderSize = 5
+
 // NewFrame makes one frame.
 func NewFrame(typ byte, body []byte) []byte {
-	out := make([]byte, 5+len(body))
+	out := make([]byte, HeaderSize+len(body))
 	binary.BigEndian.PutUint32(out, uint32(len(body)+1))
 	out[4] = typ
 	copy(out[5:], body)

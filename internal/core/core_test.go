@@ -56,6 +56,8 @@ type clipboard struct {
 	text      string
 	concealed bool
 	png       []byte
+	// betweenReads runs once, after the next Concealed() (a copy landing between two reads of the clipboard).
+	betweenReads func()
 }
 
 func (c *clipboard) Seq() int64 { c.mu.Lock(); defer c.mu.Unlock(); return c.seq }
@@ -64,7 +66,16 @@ func (c *clipboard) Text() (string, bool) {
 	defer c.mu.Unlock()
 	return c.text, c.png == nil
 }
-func (c *clipboard) Concealed() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.concealed }
+func (c *clipboard) Concealed() bool {
+	c.mu.Lock()
+	v, f := c.concealed, c.betweenReads
+	c.betweenReads = nil
+	c.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return v
+}
 func (c *clipboard) HasFiles() bool  { return false }
 func (c *clipboard) PNG() ([]byte, bool) {
 	c.mu.Lock()
@@ -94,9 +105,12 @@ func (c *clipboard) copy(s string, concealed bool) {
 func (c *clipboard) get() string { c.mu.Lock(); defer c.mu.Unlock(); return c.text }
 
 type screen struct {
-	mu     sync.Mutex
-	locks  int
-	onLock func(bool)
+	front   string
+	mu      sync.Mutex
+	locks   int
+	onLock  func(bool)
+	onSleep func()
+	onWake  func()
 }
 
 func (s *screen) Lock() error {
@@ -110,12 +124,21 @@ func (s *screen) Lock() error {
 	return nil
 }
 func (s *screen) IdleSeconds() float64 { return 1 }
-func (s *screen) FrontApp() string     { return "dev.example.editor" }
-func (s *screen) Watch(onLock func(bool), _, _ func()) {
+func (s *screen) FrontApp() string {
 	s.mu.Lock()
-	s.onLock = onLock
+	defer s.mu.Unlock()
+	if s.front == "" {
+		return "dev.example.editor"
+	}
+	return s.front
+}
+func (s *screen) Watch(onLock func(bool), onSleep, onWake func()) {
+	s.mu.Lock()
+	s.onLock, s.onSleep, s.onWake = onLock, onSleep, onWake
 	s.mu.Unlock()
 }
+func (s *screen) sleep() { s.mu.Lock(); f := s.onSleep; s.mu.Unlock(); f() }
+func (s *screen) wake()  { s.mu.Lock(); f := s.onWake; s.mu.Unlock(); f() }
 func (s *screen) count() int { s.mu.Lock(); defer s.mu.Unlock(); return s.locks }
 func (s *screen) userLocks() {
 	s.mu.Lock()
@@ -301,9 +324,12 @@ func TestBlockedHiddenCodesAndDuplicates(t *testing.T) {
 	r.phone.Post(phonesim.Notif{Key: "code", Pkg: "dev.example.bank", App: "Bank", Title: "Bank", Text: "Your verification code is 482913"})
 	r.wait(t, "code banner", func() bool { _, ok := r.notes.find("phone.code"); return ok })
 	n, _ := r.notes.find("phone.code")
-	if n.Body != "New notification" || !slices.Contains(n.Actions, "Copy 482913") {
+	// Review 10: with content hidden the code is neither in the text nor on the button, and the button copies it.
+	if n.Body != "New notification" || !slices.Contains(n.Actions, "Copy Code") || strings.Contains(fmt.Sprint(n), "482913") {
 		t.Fatalf("%+v", n)
 	}
+	r.c.Respond("phone.code", "Copy Code", "")
+	r.wait(t, "code copied", func() bool { return r.clip.get() == "482913" })
 	time.Sleep(1500 * time.Millisecond) // the duplicate check waits 1.2 s
 	if _, ok := r.notes.find("phone.b"); ok {
 		t.Fatal("blocked app shown")
@@ -644,5 +670,177 @@ func TestLeftBehindHasItsSwitch(t *testing.T) {
 	r.wait(t, "down", func() bool { return !r.c.Link().Ready() })
 	if r.c.Snapshot().LeftBehind != nil {
 		t.Fatal("offered with the switch off")
+	}
+}
+
+// Review 1: only the phone going away locks; unpairing, pairing again, Bluetooth off here, needing to pair again
+// and this computer's own sleep don't.
+func TestOnlyThePhoneLeavingLocks(t *testing.T) {
+	away := map[string]any{"lockWhenAway": true, "lockDelay": 5, "lockBySignal": false}
+	t.Run("unpair", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, away)
+		r.c.Link().Unpair()
+		r.wait(t, "unpaired", func() bool { return r.c.Link().State().Phase == link.PhaseUnpaired })
+		time.Sleep(6 * time.Second)
+		if r.scr.count() != 0 {
+			t.Fatal("locked on unpair")
+		}
+	})
+	t.Run("bluetooth off", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, away)
+		r.phone.SetComputerBluetooth(link.PowerOff)
+		r.wait(t, "off", func() bool { return r.c.Link().State().Phase == link.PhaseOff })
+		time.Sleep(6 * time.Second)
+		if r.scr.count() != 0 {
+			t.Fatal("locked when this computer's Bluetooth went off")
+		}
+	})
+	t.Run("pairing again", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, away)
+		r.c.Link().BeginPairing()
+		r.wait(t, "pairing", func() bool { return r.c.Link().State().Phase == link.PhasePairing })
+		time.Sleep(6 * time.Second)
+		if r.scr.count() != 0 {
+			t.Fatal("locked while pairing")
+		}
+	})
+	t.Run("phone forgot this computer", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, away)
+		r.phone.Forget()
+		r.wait(t, "needs pairing again", func() bool { return r.c.Link().State().Phase == link.PhaseNeedsRepair })
+		time.Sleep(6 * time.Second)
+		if r.scr.count() != 0 {
+			t.Fatal("locked when the phone forgot this computer")
+		}
+	})
+	t.Run("sleep", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, away)
+		r.scr.sleep()
+		r.phone.SetInRange(false) // the radio goes down with the computer
+		r.wait(t, "down", func() bool { return !r.c.Link().Ready() })
+		time.Sleep(6 * time.Second)
+		r.phone.SetInRange(true)
+		r.scr.wake()
+		time.Sleep(6 * time.Second)
+		if r.scr.count() != 0 {
+			t.Fatal("locked because this computer slept")
+		}
+	})
+}
+
+func TestAwayAfterWakeStillLocks(t *testing.T) {
+	old := *core.WakeGrace
+	*core.WakeGrace = time.Second
+	defer func() { *core.WakeGrace = old }()
+	r := newRig(t, map[string]any{"lockWhenAway": true, "lockDelay": 5, "lockBySignal": false})
+	r.scr.sleep()
+	r.phone.SetInRange(false)
+	r.scr.wake()
+	r.wait(t, "locked once the grace and the delay are over", func() bool { return r.scr.count() == 1 })
+}
+
+func TestLockLevelClamped(t *testing.T) {
+	r := newRig(t, map[string]any{"lockWhenAway": true, "lockDelay": 5, "lockBySignal": true, "lockLevel": -10})
+	r.phone.SetRSSI(-20)
+	time.Sleep(7 * time.Second)
+	if r.scr.count() != 0 {
+		t.Fatal("a level above -30 was used as it was")
+	}
+}
+
+// Review 6: the Swift app's secret apps, the waiting copy re-checked on waking, one consistent clipboard read.
+func TestClipboardReviewFixes(t *testing.T) {
+	t.Run("secret apps", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, nil)
+		for _, app := range []string{"com.apple.systempreferences", "com.agilebits.onepassword7", "me.proton.pass.electron", "com.nordpass.macos.beta"} {
+			r.scr.mu.Lock()
+			r.scr.front = app
+			r.scr.mu.Unlock()
+			r.clip.copy("secret from "+app, false)
+			time.Sleep(800 * time.Millisecond)
+		}
+		if n := len(r.sent("clip")); n != 0 {
+			t.Fatalf("%d copies from secret apps went to the phone", n)
+		}
+	})
+	t.Run("switched off while waiting", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, nil)
+		r.phone.SetAwake(false)
+		r.wait(t, "asleep", func() bool { return !r.c.Snapshot().Awake })
+		r.clip.copy("waited", false)
+		time.Sleep(800 * time.Millisecond)
+		r.prefs.Set("clipToPhone", false)
+		r.phone.SetAwake(true)
+		time.Sleep(800 * time.Millisecond)
+		if len(r.sent("clip")) != 0 {
+			t.Fatal("the waiting copy went with the switch off")
+		}
+	})
+	t.Run("replaced by a password while waiting", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, nil)
+		r.phone.SetAwake(false)
+		r.wait(t, "asleep", func() bool { return !r.c.Snapshot().Awake })
+		r.clip.copy("waited", false)
+		time.Sleep(800 * time.Millisecond)
+		r.clip.copy("hunter2", true)
+		time.Sleep(800 * time.Millisecond)
+		r.phone.SetAwake(true)
+		time.Sleep(800 * time.Millisecond)
+		if len(r.sent("clip")) != 0 {
+			t.Fatalf("sent %v", r.sent("clip"))
+		}
+	})
+	t.Run("changed between reads", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, nil)
+		r.clip.mu.Lock()
+		r.clip.betweenReads = func() { r.clip.copy("hunter2", true) }
+		r.clip.mu.Unlock()
+		r.clip.copy("ordinary", false)
+		time.Sleep(1200 * time.Millisecond)
+		for _, m := range r.sent("clip") {
+			if m.Str("text") == "hunter2" {
+				t.Fatal("a concealed copy went out")
+			}
+		}
+	})
+}
+
+// Review 9: what the real phone sends and expects. Its play button sends toggle; volume goes as vol 0–1; its
+// notification hashes are often negative.
+func TestPhoneMessagesAsKotlinSendsThem(t *testing.T) {
+	r := newRig(t, map[string]any{"phoneControlsMac": true})
+	r.phone.ControlMac("toggle")
+	r.wait(t, "paused by toggle", func() bool { return slices.Contains(r.media.commands(), "pause 0") })
+	r.c.PhoneCommand("volume", 0.4, "")
+	r.wait(t, "vol", func() bool {
+		for _, m := range r.phone.Rec().MediaCmds {
+			if m.Str("cmd") == "vol" && m.Float("v", -1) == 0.4 {
+				return true
+			}
+		}
+		return false
+	})
+	negative := 0
+	for i := 0; i < 12; i++ {
+		key := fmt.Sprintf("n%d", i)
+		r.phone.Post(phonesim.Notif{Key: key, Pkg: "dev.example.chat", App: "Chat", Title: fmt.Sprintf("Person %d", i), Text: "hello"})
+	}
+	r.wait(t, "all listed", func() bool { return len(r.c.Snapshot().Notifs) == 12 })
+	for _, m := range r.phone.Sent("notif") {
+		if m.Int("h", 0) < 0 {
+			negative++
+		}
+	}
+	if negative == 0 {
+		t.Fatal("the simulator never sent a negative hash, as the phone does")
 	}
 }

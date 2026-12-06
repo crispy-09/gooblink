@@ -10,3 +10,4 @@ void gl_write(const void *data, int len);
 void gl_read_rssi(void);
 void gl_open_channel(int psm);
 void gl_scan_all(int on);
+void gl_prefer(const char *ident);

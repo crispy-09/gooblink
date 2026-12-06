@@ -139,6 +139,14 @@ func start(app *application.App, settings *Settings, ns *notifications.Notificat
 		cfg.Notifier = quietNotifier{}
 	} else {
 		cfg.Radio = ble.NewRadio()
+		// The legacy app and this one can't share the phone (one LE connection, one pairing slot): while it runs,
+		// this one keeps off and says so.
+		cfg.Held = func() string {
+			if platform.LegacyRunning() {
+				return "The older GoobLink app is using the phone. Quit it to use this one."
+			}
+			return ""
+		}
 	}
 	id, _ := ms.OwnIdentity()
 	if id == "" {

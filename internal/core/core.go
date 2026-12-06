@@ -60,6 +60,8 @@ type Config struct {
 	System    platform.System
 	Banners   platform.Banners
 	WiFi      platform.WiFi
+	// Held says why GoobLink must keep off the phone now ("" when it needn't): the legacy app running.
+	Held func() string
 	Media     MediaSource // nil: no music on the computer
 	// Folders: temporary files (copied pictures, photos), app icons from the phone.
 	Temp, Icons string
@@ -164,7 +166,7 @@ func New(cfg Config) *Core {
 	c.s = Snapshot{Battery: -1, Awake: true, ListenerOK: true, ComputerBat: -1, PhoneName: cfg.Prefs.Str("phoneName")}
 	c.link = link.New(link.Config{
 		Radio: cfg.Radio, Keys: cfg.Keys, Timing: cfg.Timing, Name: cfg.System.ComputerName,
-		OnState: c.stateChanged, OnMessage: c.handle, OnSignal: c.heard, OnLog: cfg.Log,
+		OnState: c.stateChanged, OnMessage: c.handle, OnSignal: c.heard, OnLog: cfg.Log, Held: cfg.Held,
 	})
 	c.tr = files.New(files.Config{
 		Send:           c.link.Send,

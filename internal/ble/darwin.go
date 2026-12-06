@@ -35,6 +35,7 @@ type darwinRadio struct {
 	rssi    chan rssiResult
 	channel chan channelResult
 	seen    func(id string, rssi int)
+	peer    string // the peripheral of the attempt now
 }
 
 type connectReq struct {
@@ -72,8 +73,17 @@ func (r *darwinRadio) Power() <-chan link.Power { return r.power }
 
 func (r *darwinRadio) Renew() { C.gl_renew() }
 
-// connectTimeout runs from finding the phone to a subscribed pipe.
-const connectTimeout = 12 * time.Second
+// Prefer makes the next scans wait a few seconds for this peripheral before taking another that advertises the
+// service.
+func (r *darwinRadio) Prefer(peer string) {
+	cs := C.CString(peer)
+	defer C.free(unsafe.Pointer(cs))
+	C.gl_prefer(cs)
+}
+
+// connectTimeout runs from finding the phone to a subscribed pipe. It is a backstop: the link's own 12 s budget
+// from finding the phone to a proven session (as the Swift app's) runs out first and counts the stall.
+const connectTimeout = 20 * time.Second
 
 func (r *darwinRadio) Connect(ctx context.Context, found func()) (link.Pipe, error) {
 	req := &connectReq{found: found, result: make(chan connectResult, 1)}
@@ -127,9 +137,11 @@ func goBLEPower(state C.int) {
 }
 
 //export goBLEFound
-func goBLEFound(rssi C.int) {
+func goBLEFound(rssi C.int, ident *C.char) {
+	id := C.GoString(ident)
 	radio.mu.Lock()
 	req := radio.req
+	radio.peer = id
 	radio.mu.Unlock()
 	if req == nil {
 		return
@@ -161,7 +173,7 @@ func goBLEReady(maxWrite C.int) {
 		if req.timer != nil {
 			req.timer.Stop()
 		}
-		p = &darwinPipe{maxWrite: int(maxWrite), notes: make(chan []byte, 8192), done: make(chan struct{}),
+		p = &darwinPipe{peer: radio.peer, maxWrite: int(maxWrite), notes: make(chan []byte, 8192), done: make(chan struct{}),
 			wrote: make(chan error, 1), changed: make(chan struct{}, 1)}
 		radio.pipe = p
 	}
@@ -238,11 +250,8 @@ func goBLEServicesChanged() {
 	if p == nil {
 		return
 	}
-	// A write in flight on the old characteristic won't be confirmed: let it go.
-	select {
-	case p.wrote <- nil:
-	default:
-	}
+	// A write in flight is written again on the new characteristic by the shim (or fails after a bounded wait),
+	// so it isn't confirmed here.
 	select {
 	case p.changed <- struct{}{}:
 	default:
@@ -311,6 +320,7 @@ func ScanAll(seen func(id string, rssi int)) (stop func()) {
 }
 
 type darwinPipe struct {
+	peer     string
 	maxWrite int
 	notes    chan []byte
 	done     chan struct{}
@@ -321,6 +331,7 @@ type darwinPipe struct {
 	closed   bool
 }
 
+func (p *darwinPipe) Peer() string                     { return p.peer }
 func (p *darwinPipe) MaxWrite() int                    { return p.maxWrite }
 func (p *darwinPipe) Notifications() <-chan []byte     { return p.notes }
 func (p *darwinPipe) Done() <-chan struct{}            { return p.done }

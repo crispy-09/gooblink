@@ -64,6 +64,9 @@
       {/if}
     </div>
 
+    {#if view.link?.phase === 'held'}
+      <p class="notice" role="status">{view.link.reason}</p>
+    {/if}
     {#if view.notice}<p class="notice" role="status">{view.notice}</p>{/if}
     {#if view.transfer && settings.transferPanel}
       <div class="transfer">

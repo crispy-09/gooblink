@@ -16,13 +16,17 @@ Found while building the first milestone of the new GoobLink. Nothing in the oth
 
 ## The media source contract
 
+- **Tests of a consumer need `-tags goobdev`**: `mediasource.Serve` refuses any checker but the system's in a normal build (deliberately), so a test serving a source in-process can't run in a plain `go test ./...`. GoobLink's whole suite is therefore run with `go test -race -tags goobdev ./...`.
+
 - **Hand-over in the other direction** (computer → phone) needs the source's queue *after* the current item; the pushed window gives up to 150 after it, enough. But the contract doesn't say whether a source's `playItems` reply `found: 0, pending: 0` means "nothing will play" for sure (GoobLink treats it so and says "none of the songs were found").
 - **No "which consumer is acting" in state**: `lastActive` moves when a consumer acts, so a phone pressing play on GoobMusic makes GoobMusic "the newest active" for every consumer. Intended, but worth a line in the contract.
 
 ## The old protocol (`the legacy GoobLink checkout/PROTOCOL.md`)
 
 - **No capability or version exchange** beyond `hi {v: 1}`. New messages (the proposed `mnotif`) can only rely on the phone ignoring unknown types, which it happens to do (its handler is a `when` without `else`), but which the protocol doesn't promise. A `caps` list in `hi` would let each side know what the other takes.
-- **Units aren't written in the tables**: `media` `dur`/`pos` and `mcmd` `pos` are milliseconds; `mcmd volume` `v` isn't specified (0–1 or 0–100). The code had to be read to find out.
+- **Units and names aren't written in the tables**: `media` `dur`/`pos` and `mcmd` `pos` are milliseconds. Volume is `mcmd {cmd: "vol", v: 0…1}` (computer → phone only; the phone never sends one) and the phone's `media` carries `vol` 0…1; the phone's own play button sends `mcmd {cmd: "toggle"}`. The first milestone got both wrong from the table (`volume`, no `toggle`); the review caught it against `Media.kt`. The tables should list every `cmd`.
+- **ERR frames carry no proof of who sent them**, so anything advertising the service can answer the greeting with ERR 3 and push a computer towards "pair again". The new app counts key errors only from the peripheral of the last proven session (and tells the radio to prefer it); a signed error (an HMAC under the long-term key over the computer's nonce) would close it properly, but needs the phone.
+- **Shared with the legacy Mac app, fixed only in the new one** (the Swift app isn't to be touched): a file id from the phone was only length-checked and named a part file (`/../…` wrote outside Downloads; the new app takes only UUIDs); `ERR 2` reconnected every second for ever (the new app says "pair again"); the Wi-Fi listener stayed open on every interface (the new app listens only during a transfer, on the offered addresses, at most 4 connections); pairing timed out at 30 s of silence while the user compared codes (the new app waits the pairing window). Also in the Swift app, `MenuView.swift:59-63`: the "the phone was playing" row is inside `if bridge.ready` but asks `!bridge.ready`, so it never shows.
 - **The computer's `status`** carries only its battery; the phone can't tell a computer that is locked or asleep from one that is away, which the proposed notification rules would want.
 - **One paired computer per phone**: pairing the new desktop app replaces the legacy app's key on the phone, so the two can't both be paired (see `docs/migration.md`). Not wrong, but it makes trying the new app side by side impossible without a second phone.
 - **Error codes** (1 not pairing, 2 not paired, 3 bad key) have no "unsupported version": a future protocol change would look like a bad key and end in "pair again".

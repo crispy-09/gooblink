@@ -23,6 +23,7 @@ const (
 	PhasePairing     Phase = "pairing"     // Code is "" until the phone has answered; Hint says what to do on the phone
 	PhaseNeedsRepair Phase = "needsRepair" // the phone no longer accepts this computer's key
 	PhaseReady       Phase = "ready"
+	PhaseHeld        Phase = "held" // another app has the phone (the legacy GoobLink): nothing is scanned or connected; Reason says which
 )
 
 // State is what the settings and the panel show about the link.
@@ -64,18 +65,26 @@ type Config struct {
 	Timing Timing
 	// Name is this computer's name as sent in "hi" ("" for none worth showing).
 	Name func() string
-	// Called on the link's own goroutine; they must not block. They may call the Link's methods.
+	// OnState, OnMessage and OnSignal are called in order on a goroutine of their own (not the link's), so they may
+	// call the Link's methods, TrySend included; a slow one holds up only those after it. OnLog is called on the
+	// link's goroutine and must not block.
 	OnState   func(State)
 	OnMessage func(proto.Msg)
 	OnSignal  func(dBm int)
 	// OnLog gets connection steps and message types, never contents.
 	OnLog func(string)
+	// Held, when not nil, says why the link must keep off the phone now ("" when it needn't): checked before every
+	// scan and on every liveness tick. Two apps on one computer share one LE connection and one pairing slot.
+	Held func() string
 }
 
 const pairHint = "Open GoobLink on the phone and tap Pair with a Mac."
 
 // maxQueued bounds what waits to be written; a message that would pass it is dropped.
 const maxQueued = 4 << 20
+
+// pairWindow is how long the phone keeps pairing open; while both show the code the link waits as long.
+const pairWindow = 2 * time.Minute
 
 // Link is the computer's end of the link. All state is owned by one goroutine; the methods post to it.
 type Link struct {
@@ -120,6 +129,13 @@ type Link struct {
 	sealIn     *proto.Sealer
 	sealOut    *proto.Sealer
 	channels   int
+	knownPeer  string // the peripheral of the last proven session: only its errors count towards needs-repair
+	found      bool   // the phone was found in this attempt (the 12 s budget runs from then)
+
+	stop   chan struct{} // closed when Run's context ends
+	evMu   sync.Mutex
+	events []func()      // callbacks waiting for the dispatcher, in order
+	evWake chan struct{}
 }
 
 // New makes a Link; Run starts it.
@@ -141,15 +157,49 @@ func New(cfg Config) *Link {
 	if cfg.OnMessage == nil {
 		cfg.OnMessage = func(proto.Msg) {}
 	}
+	if cfg.Held == nil {
+		cfg.Held = func() string { return "" }
+	}
 	if cfg.OnSignal == nil {
 		cfg.OnSignal = func(int) {}
 	}
-	return &Link{cfg: cfg, q: make(chan func(), 4096)}
+	return &Link{cfg: cfg, q: make(chan func(), 4096), stop: make(chan struct{}), evWake: make(chan struct{}, 1)}
+}
+
+// emit queues a callback for the dispatcher goroutine. Callbacks never run on the link's own goroutine, so one
+// that calls back into the Link (Send, TrySend) can't wait on itself; they keep their order.
+func (l *Link) emit(f func()) {
+	l.evMu.Lock()
+	l.events = append(l.events, f)
+	l.evMu.Unlock()
+	select {
+	case l.evWake <- struct{}{}:
+	default:
+	}
+}
+
+func (l *Link) dispatch() {
+	for {
+		l.evMu.Lock()
+		batch := l.events
+		l.events = nil
+		l.evMu.Unlock()
+		for _, f := range batch {
+			f()
+		}
+		select {
+		case <-l.evWake:
+		case <-l.stop:
+			return
+		}
+	}
 }
 
 // Run runs the link until ctx ends. It returns at once; the work happens on the link's goroutine.
 func (l *Link) Run(ctx context.Context) {
 	l.ctx = ctx
+	go func() { <-ctx.Done(); close(l.stop) }()
+	go l.dispatch()
 	key, err := l.cfg.Keys.Load()
 	if err != nil {
 		l.cfg.OnLog("couldn't read the pairing key")
@@ -196,18 +246,19 @@ func (l *Link) loop() {
 		select {
 		case f := <-l.q:
 			f()
-		case <-l.ctx.Done():
+		case <-l.stop:
 			l.disconnect()
 			return
 		}
 	}
 }
 
-// do runs f on the link's goroutine. Never called from that goroutine itself.
+// do runs f on the link's goroutine. Never called from that goroutine itself (callbacks run on the dispatcher, so
+// they may call it). Before Run, f waits in the queue.
 func (l *Link) do(f func()) {
 	select {
 	case l.q <- f:
-	case <-l.ctx.Done():
+	case <-l.stop:
 	}
 }
 
@@ -233,7 +284,7 @@ func (l *Link) setState(s State) {
 	l.state = s
 	if changed {
 		l.cfg.OnLog("state " + string(s.Phase))
-		l.cfg.OnState(s)
+		l.emit(func() { l.cfg.OnState(s) })
 	}
 }
 
@@ -323,7 +374,7 @@ func (l *Link) TrySend(m proto.Msg) bool {
 	select {
 	case ok := <-done:
 		return ok
-	case <-l.ctx.Done():
+	case <-l.stop:
 		return false
 	}
 }
@@ -362,12 +413,51 @@ func (l *Link) OpenChannel(ctx context.Context, psm uint16) (io.ReadWriteCloser,
 		release()
 		return nil, err
 	}
-	return &channel{ReadWriteCloser: c, release: release}, nil
+	return &channel{ReadWriteCloser: c, release: release, heard: func() { l.do(func() { l.lastHeard = time.Now() }) }}, nil
 }
 
 type channel struct {
 	io.ReadWriteCloser
 	release func()
+	heard   func()
+	mu      sync.Mutex
+	last    time.Time
+}
+
+// traffic counts bytes moving on the channel as hearing the phone (at most once a second).
+func (c *channel) traffic(n int) {
+	if n <= 0 {
+		return
+	}
+	c.mu.Lock()
+	due := time.Since(c.last) > time.Second
+	if due {
+		c.last = time.Now()
+	}
+	c.mu.Unlock()
+	if due {
+		go c.heard()
+	}
+}
+
+func (c *channel) Read(b []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Read(b)
+	c.traffic(n)
+	return n, err
+}
+
+func (c *channel) Write(b []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Write(b)
+	c.traffic(n)
+	return n, err
+}
+
+// SetDeadline passes deadlines through when the channel has them (a socket does).
+func (c *channel) SetDeadline(t time.Time) error {
+	if d, ok := c.ReadWriteCloser.(interface{ SetDeadline(time.Time) error }); ok {
+		return d.SetDeadline(t)
+	}
+	return errors.ErrUnsupported
 }
 
 func (c *channel) Close() error { err := c.ReadWriteCloser.Close(); c.release(); return err }
@@ -409,6 +499,17 @@ func (l *Link) scan() {
 	if l.power != PowerOn || !l.shouldRun() || l.pipe != nil || l.connecting {
 		return
 	}
+	if why := l.cfg.Held(); why != "" {
+		if l.state.Phase != PhaseHeld || l.state.Reason != why {
+			l.cfg.OnLog("holding off: another app has the phone")
+			l.setState(State{Phase: PhaseHeld, Reason: why})
+		}
+		l.after(3*time.Second, l.scan)
+		return
+	}
+	if l.state.Phase == PhaseHeld {
+		l.setState(State{Phase: PhaseSearching})
+	}
 	l.cfg.OnLog("scanning")
 	l.gen++
 	gen := l.gen
@@ -417,10 +518,14 @@ func (l *Link) scan() {
 	go func() {
 		p, err := l.cfg.Radio.Connect(ctx, func() {
 			l.do(func() {
-				if gen == l.gen && l.state.Phase == PhaseSearching {
-					l.cfg.OnLog("found the phone")
+				if gen != l.gen {
+					return
+				}
+				l.cfg.OnLog("found the phone")
+				if l.state.Phase == PhaseSearching {
 					l.setState(State{Phase: PhaseConnecting})
 				}
+				l.armProve(gen)
 			})
 		})
 		l.do(func() { l.connected(gen, p, err) })
@@ -471,8 +576,25 @@ func (l *Link) connected(gen int, p Pipe, err error) {
 			}
 		}()
 	}
+	l.armProve(l.gen) // a radio that didn't report finding the phone: the budget runs from the ready pipe
+	if l.wantPair {
+		l.pairKey = proto.NewKey()
+		l.raw(proto.PairCommit, proto.SHA256(proto.PublicBytes(l.pairKey)))
+	} else {
+		l.hello()
+	}
+}
+
+// armProve starts the budget from finding the phone to a proven session (12 s, as the Swift app): one that runs
+// out counts as a stalled attempt, and the second in a row starts Bluetooth afresh (seen after waking: the phone
+// found again and again and no connection ever completing). The radio's own timeout is longer, so this one
+// decides.
+func (l *Link) armProve(gen int) {
+	if l.proveTimer != nil {
+		return
+	}
 	l.proveTimer = l.after(l.cfg.Timing.Prove, func() {
-		if gen != l.gen || l.proven || l.cand != nil {
+		if gen != l.gen || l.proven || l.cand != nil || l.wantPair {
 			return
 		}
 		l.stalled++
@@ -484,12 +606,6 @@ func (l *Link) connected(gen int, p Pipe, err error) {
 			go func() { l.cfg.Radio.Renew() }()
 		}
 	})
-	if l.wantPair {
-		l.pairKey = proto.NewKey()
-		l.raw(proto.PairCommit, proto.SHA256(proto.PublicBytes(l.pairKey)))
-	} else {
-		l.hello()
-	}
 }
 
 func (l *Link) hello() {
@@ -545,6 +661,10 @@ func (l *Link) drop(why string) {
 }
 
 func (l *Link) checkAlive() {
+	if (l.pipe != nil || l.connecting) && l.cfg.Held() != "" {
+		l.drop("another app has the phone")
+		return
+	}
 	if l.pipe == nil || l.sealIn == nil {
 		return
 	}
@@ -557,7 +677,7 @@ func (l *Link) checkAlive() {
 			if v, err := r.RSSI(ctx); err == nil {
 				l.do(func() {
 					if gen == l.gen {
-						l.cfg.OnSignal(v)
+						l.emit(func() { l.cfg.OnSignal(v) })
 					}
 				})
 			}
@@ -565,20 +685,24 @@ func (l *Link) checkAlive() {
 	}
 	// A file crossing over a data channel keeps the radio busy: messages and their confirmations wait their turn
 	// behind it, which is not the phone having gone away.
-	if l.channels > 0 {
-		l.lastHeard, l.lastPing = now, now
-		if l.writing {
-			l.writeAt = now
-		}
-		return
-	}
 	t := l.cfg.Timing
+	// While a data channel is open, GATT writes queue behind it and take longer to be confirmed. Only real traffic
+	// (a message that decrypts, or bytes on the channel) counts as hearing the phone: a phone stalled mid-file is
+	// silent like any other.
+	if l.channels > 0 && l.writing {
+		l.writeAt = now
+	}
+	silence := t.Silence
+	if l.cand != nil {
+		// Codes are on both screens: the user is comparing them. The phone keeps its pairing open two minutes.
+		silence = max(silence, pairWindow)
+	}
 	switch {
 	case !l.probing.IsZero() && now.Sub(l.probing) > t.Probe:
 		l.drop("no answer after the phone's services changed")
 	case l.writing && now.Sub(l.writeAt) > t.Write:
 		l.drop("write never confirmed")
-	case now.Sub(l.lastHeard) > t.Silence:
+	case now.Sub(l.lastHeard) > silence:
 		l.drop("phone went silent")
 	case l.state.Phase == PhaseReady && now.Sub(l.lastPing) > t.Ping:
 		l.lastPing = now
@@ -596,8 +720,8 @@ func (l *Link) servicesChanged(gen int) {
 	}
 	l.cfg.OnLog("phone's services changed: checking")
 	l.probing = time.Now()
-	l.writing = false // a confirmation for the old characteristic isn't coming
-	l.writeSeq++
+	// A piece in flight stays in flight: the radio writes it again once the service is found again (or fails it),
+	// so nothing is skipped and the frame stream stays whole.
 	l.lastPing = time.Now()
 	l.sealed(proto.M("ping"))
 	l.pump()
@@ -685,6 +809,12 @@ func (l *Link) frame(f proto.Frame) {
 		if !l.proven {
 			l.proven = true
 			l.badKeys, l.stalled = 0, 0
+			if id, ok := l.pipe.(Identified); ok && id.Peer() != "" {
+				l.knownPeer = id.Peer()
+				if pr, ok := l.cfg.Radio.(Preferring); ok {
+					pr.Prefer(l.knownPeer)
+				}
+			}
 			if l.proveTimer != nil {
 				l.proveTimer.Stop()
 			}
@@ -702,7 +832,7 @@ func (l *Link) frame(f proto.Frame) {
 		if t := m.T(); t != "pong" {
 			l.cfg.OnLog("got " + t)
 		}
-		l.cfg.OnMessage(m)
+		l.emit(func() { l.cfg.OnMessage(m) })
 	case proto.Err:
 		var e byte
 		if len(f.Body) > 0 {
@@ -713,21 +843,35 @@ func (l *Link) frame(f proto.Frame) {
 			l.disconnect()
 			l.setState(State{Phase: PhasePairing, Hint: "Found the phone. Open GoobLink on it and tap Pair with a Mac."})
 			l.after(2*time.Second, l.scan)
-		case e == proto.ErrBadKey && l.badKeys >= 2:
-			// The phone has no key for this computer, or a different one, and says so every time.
-			l.wantPair = false
-			l.resetPairing()
-			l.disconnect()
-			l.setState(State{Phase: PhaseNeedsRepair})
+		case (e == proto.ErrBadKey || e == proto.ErrNotPaired) && l.countsAgainstKey():
+			// The phone has no key for this computer (ERR 2), or a different one (ERR 3), and says so every time:
+			// "pair again" rather than reconnecting every second for ever. ERR frames carry no proof of who sent
+			// them, so only those from the phone's own peripheral count, three in a row.
+			l.badKeys++
+			if l.badKeys >= 3 {
+				l.wantPair = false
+				l.resetPairing()
+				l.disconnect()
+				l.setState(State{Phase: PhaseNeedsRepair})
+				return
+			}
+			l.drop(fmt.Sprintf("phone said error %d", e))
 		default:
 			// Once can be a mix-up (a message caught mid-reconnect), or something that isn't the phone at all:
 			// start over rather than give up on the pairing.
-			if e == proto.ErrBadKey {
-				l.badKeys++
-			}
 			l.drop(fmt.Sprintf("phone said error %d", e))
 		}
 	}
+}
+
+// countsAgainstKey: an error about the key counts only from the peripheral of the last proven session (or from
+// anyone while there hasn't been one in this run, or where the radio can't tell peripherals apart).
+func (l *Link) countsAgainstKey() bool {
+	if l.knownPeer == "" {
+		return true
+	}
+	id, ok := l.pipe.(Identified)
+	return !ok || id.Peer() == l.knownPeer
 }
 
 // ---- pairing ----
@@ -760,6 +904,12 @@ func (l *Link) sealed(m proto.Msg) {
 		l.cfg.OnLog("a message too large to send was dropped: " + m.T())
 		return
 	}
+	// Room is checked before sealing: a sealed message that isn't sent would leave the nonce counter one ahead of
+	// the phone's, and everything after it would fail to decrypt there.
+	if l.queued+proto.HeaderSize+len(b)+proto.TagSize > maxQueued {
+		l.cfg.OnLog("send queue full: a message was dropped: " + m.T())
+		return
+	}
 	l.raw(proto.Data, l.sealOut.Seal(b))
 }
 
@@ -769,7 +919,12 @@ func (l *Link) raw(typ byte, body []byte) {
 	}
 	f := proto.NewFrame(typ, body)
 	if l.queued+len(f) > maxQueued {
-		l.cfg.OnLog("send queue full: a message was dropped")
+		if typ == proto.Data {
+			// Can't happen after sealed's check; if it ever did, the stream is out of step: start over.
+			l.drop("send queue full after sealing")
+			return
+		}
+		l.cfg.OnLog("send queue full: a frame was dropped")
 		return
 	}
 	l.queue = append(l.queue, f)

@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,8 +102,9 @@ type Transfers struct {
 
 	mu     sync.Mutex
 	jobs   map[string]*job
-	ln     net.Listener
+	lns    map[string]net.Listener // address → listener, all on one port; only while a transfer may use Wi-Fi
 	port   int
+	conns  chan struct{} // at most maxConns connections served at once
 	photos map[string]bool
 }
 
@@ -134,7 +136,8 @@ func New(cfg Config) *Transfers {
 	if cfg.MarkDownloaded == nil {
 		cfg.MarkDownloaded = func(string) {}
 	}
-	return &Transfers{cfg: cfg, jobs: map[string]*job{}, photos: map[string]bool{}}
+	return &Transfers{cfg: cfg, jobs: map[string]*job{}, photos: map[string]bool{}, lns: map[string]net.Listener{},
+		conns: make(chan struct{}, maxConns)}
 }
 
 // Busy reports whether any transfer is under way.
@@ -144,10 +147,7 @@ func (t *Transfers) Busy() bool { t.mu.Lock(); defer t.mu.Unlock(); return len(t
 func (t *Transfers) Close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.ln != nil {
-		t.ln.Close()
-		t.ln = nil
-	}
+	t.stopListening()
 	for _, j := range t.jobs {
 		if j.timer != nil {
 			j.timer.Stop()
@@ -176,29 +176,69 @@ func Addresses() []string {
 	return out
 }
 
-func (t *Transfers) listen() error {
-	if t.ln != nil {
-		return nil
-	}
-	ln, err := net.Listen("tcp4", ":0")
-	if err != nil {
-		return err
-	}
-	t.ln, t.port = ln, ln.Addr().(*net.TCPAddr).Port
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				var ne net.Error
-				if errors.As(err, &ne) && ne.Timeout() {
-					continue
-				}
-				return
-			}
-			go t.serveTCP(c)
+// maxConns bounds the Wi-Fi connections served at once (a transfer needs one; the rest is someone knocking).
+const maxConns = 4
+
+// listen makes sure something listens on each of these addresses (the networks in use now: a direct link adds
+// one), all on one port, and returns the addresses it listens on. Nothing listens on every interface, and nothing
+// at all while no transfer is under way. Called with t.mu held.
+func (t *Transfers) listen(addrs []string) ([]string, error) {
+	var out []string
+	for _, a := range addrs {
+		if _, ok := t.lns[a]; ok {
+			out = append(out, a)
+			continue
 		}
-	}()
-	return nil
+		port := t.port
+		if len(t.lns) == 0 {
+			port = 0
+		}
+		ln, err := net.Listen("tcp4", net.JoinHostPort(a, strconv.Itoa(port)))
+		if err != nil {
+			continue // that address is gone, or the port is taken there: the others still serve
+		}
+		if len(t.lns) == 0 {
+			t.port = ln.Addr().(*net.TCPAddr).Port
+		}
+		t.lns[a] = ln
+		out = append(out, a)
+		go t.accept(ln)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no network to listen on")
+	}
+	return out, nil
+}
+
+func (t *Transfers) accept(ln net.Listener) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				continue
+			}
+			return
+		}
+		select {
+		case t.conns <- struct{}{}:
+			go func() {
+				defer func() { <-t.conns }()
+				t.serveTCP(c)
+			}()
+		default:
+			c.Close()
+		}
+	}
+}
+
+// stopListening closes every listener. Called with t.mu held.
+func (t *Transfers) stopListening() {
+	for a, ln := range t.lns {
+		ln.Close()
+		delete(t.lns, a)
+	}
+	t.port = 0
 }
 
 func newID() string {
@@ -217,9 +257,6 @@ func (t *Transfers) SendFile(path, name string, clip, temporary bool) (string, e
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := t.listen(); err != nil {
-		return "", err
-	}
 	j := &job{id: newID(), key: proto.Random(32), send: path, name: name, size: fi.Size(), clip: clip, temporary: temporary}
 	t.jobs[j.id] = j
 	t.offer(j, false)
@@ -232,7 +269,7 @@ func (t *Transfers) ExpectPhoto(id string) { t.mu.Lock(); t.photos[id] = true; t
 // Incoming handles file_req: the phone offers a file.
 func (t *Transfers) Incoming(m proto.Msg) {
 	id, name := m.Str("id"), m.Str("name")
-	if len(id) != 36 || name == "" {
+	if !validID(id) || name == "" {
 		return
 	}
 	tag := m.Str("tag")
@@ -251,10 +288,6 @@ func (t *Transfers) Incoming(m proto.Msg) {
 		t.cfg.Send(proto.M("file_refused", "id", id, "why", "The computer isn't accepting files (GoobLink Settings › Files)"))
 		return
 	}
-	if err := t.listen(); err != nil {
-		t.cfg.Send(proto.M("file_refused", "id", id, "why", "The computer couldn't take it"))
-		return
-	}
 	if _, dup := t.jobs[id]; dup {
 		return
 	}
@@ -264,7 +297,7 @@ func (t *Transfers) Incoming(m proto.Msg) {
 }
 
 func (t *Transfers) offer(j *job, direct bool) {
-	m := proto.M("file_offer", "id", j.id, "port", t.port, "ips", anySlice(t.cfg.Addresses()),
+	m := proto.M("file_offer", "id", j.id, "port", 0, "ips", []any{},
 		"key", base64.StdEncoding.EncodeToString(j.key), "name", j.name, "size", j.size)
 	if j.send == "" {
 		m["t"] = "file_go"
@@ -285,6 +318,12 @@ func (t *Transfers) offer(j *job, direct bool) {
 			m["via"] = "bluetooth"
 		} else {
 			m["via"] = "wifi"
+		}
+	}
+	// Wi-Fi only when the phone may use it: a listener on the addresses in use, for as long as transfers last.
+	if !m.Bool("only", false) {
+		if addrs, err := t.listen(t.cfg.Addresses()); err == nil {
+			m["port"], m["ips"] = t.port, anySlice(addrs)
 		}
 	}
 	t.cfg.Send(m)
@@ -379,7 +418,12 @@ func (t *Transfers) ChannelOffered(m proto.Msg) {
 			// tries Wi-Fi itself unless told Bluetooth only, and says net_fail when that fails too.
 			return
 		}
-		t.serve(wire{r: bufio.NewReaderSize(c, chunk+64), w: c, close: func() { time.Sleep(300 * time.Millisecond); c.Close() }, piece: btChunk, via: "bluetooth"})
+		// 30 s without a piece moving either way ends it, as the Swift app's streams: a phone stalled mid-file
+		// mustn't hold the transfer (or the link) for ever.
+		idle := time.AfterFunc(idleLimit, func() { c.Close() })
+		touch := func() { idle.Reset(idleLimit) }
+		t.serve(wire{r: bufio.NewReaderSize(c, chunk+64), w: c, close: func() { idle.Stop(); time.Sleep(300 * time.Millisecond); c.Close() },
+			piece: btChunk, via: "bluetooth", touch: touch})
 	}()
 }
 
@@ -419,6 +463,9 @@ func (t *Transfers) finish(id string, ok bool, note, path, via string) {
 	if j != nil && j.photo != "" {
 		delete(t.photos, j.photo)
 	}
+	if len(t.jobs) == 0 {
+		t.stopListening() // nothing listens between transfers
+	}
 	t.mu.Unlock()
 	if j == nil {
 		return
@@ -435,6 +482,29 @@ func (t *Transfers) finish(id string, ok bool, note, path, via string) {
 
 // ---- the connection ----
 
+// idleLimit is how long a transfer may go without a piece moving before it is given up.
+var idleLimit = 30 * time.Second
+
+// validID: file ids are UUIDs (the phone's are upper case). Anything else is refused: the id names a part file.
+func validID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i, r := range id {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !('0' <= r && r <= '9' || 'a' <= r && r <= 'f' || 'A' <= r && r <= 'F') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type wire struct {
 	r     io.Reader
 	w     io.Writer
@@ -445,7 +515,7 @@ type wire struct {
 }
 
 func (t *Transfers) serveTCP(c net.Conn) {
-	touch := func() { c.SetDeadline(time.Now().Add(30 * time.Second)) }
+	touch := func() { c.SetDeadline(time.Now().Add(idleLimit)) }
 	touch()
 	t.serve(wire{r: bufio.NewReaderSize(c, chunk+64), w: c, close: func() { c.Close() }, piece: chunk, via: "wifi", touch: touch})
 }

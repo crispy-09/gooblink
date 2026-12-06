@@ -86,6 +86,13 @@ double pf_idle(void) {
     return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
 }
 
+int pf_app_running(const char *bundleID) {
+    @autoreleasepool {
+        NSString *b = [NSString stringWithUTF8String:bundleID];
+        return [NSRunningApplication runningApplicationsWithBundleIdentifier:b].count > 0;
+    }
+}
+
 char *pf_front_app(void) {
     @autoreleasepool { return dupstr(NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier); }
 }

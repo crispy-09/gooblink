@@ -27,7 +27,13 @@ type presence struct {
 	lockedByUs    time.Time
 	screenLocked  bool
 	quietSent     *bool
+	asleep        bool      // this computer is going to sleep or asleep
+	wokeAt        time.Time // when it last woke: drops just after are the computer's doing, not the phone's
 }
+
+// wakeGrace is how long after this computer wakes a dropped link isn't taken as the phone leaving (the radio's
+// connection is reset on wake and takes a few seconds to come back).
+var wakeGrace = 20 * time.Second
 
 func (c *Core) startPresence() {
 	if c.cfg.Screen == nil {
@@ -44,10 +50,27 @@ func (c *Core) startPresence() {
 			c.send(proto.M("lock"))
 		}
 	}, func() {
+		c.mu.Lock()
+		c.presence.asleep = true
+		c.presence.goneGen++ // no lock timer runs across a sleep
+		c.mu.Unlock()
 		c.sendSnapshot(true)
 	}, func() {
+		c.mu.Lock()
+		c.presence.asleep, c.presence.wokeAt = false, time.Now()
+		c.presence.goneAt = time.Time{}
+		c.mu.Unlock()
 		// After sleep the radio's connection is usually dead without saying so.
 		c.link.Reset()
+		// Not back once the grace is over: from then on it counts as the phone being away.
+		time.AfterFunc(wakeGrace, func() {
+			c.mu.Lock()
+			c.presence.wokeAt = time.Time{}
+			c.mu.Unlock()
+			if st := c.link.State(); st.Phase == link.PhaseSearching || st.Phase == link.PhaseConnecting {
+				c.watchForLeaving(link.State{Phase: link.PhaseReady}, st)
+			}
+		})
 	})
 	go func() {
 		t := time.NewTicker(20 * time.Second)
@@ -86,7 +109,7 @@ func (c *Core) heard(rssi int) {
 	}
 	lock := false
 	if p.Bool("lockWhenAway") && p.Bool("lockBySignal") {
-		level := p.Int("lockLevel")
+		level := min(-30, max(-100, p.Int("lockLevel")))
 		switch {
 		case s < level:
 			if pr.weakSince.IsZero() {
@@ -155,7 +178,16 @@ func (c *Core) watchForLeaving(was, now link.State) {
 		time.AfterFunc(2*time.Second, c.updateQuiet)
 		return
 	}
-	if was.Phase != link.PhaseReady || !pr.goneAt.IsZero() {
+	// Bluetooth off here, or pairing being redone or undone: none of these is the phone walking away (as in the
+	// Swift app). Nor is a drop while this computer sleeps or has only just woken.
+	switch now.Phase {
+	case link.PhaseOff, link.PhaseUnpaired, link.PhasePairing, link.PhaseNeedsRepair, link.PhaseHeld:
+		pr.goneAt = time.Time{}
+		pr.goneGen++
+		c.mu.Unlock()
+		return
+	}
+	if was.Phase != link.PhaseReady || !pr.goneAt.IsZero() || pr.asleep || time.Since(pr.wokeAt) < wakeGrace {
 		c.mu.Unlock()
 		return
 	}
@@ -164,14 +196,15 @@ func (c *Core) watchForLeaving(was, now link.State) {
 	gen := pr.goneGen
 	pr.quietSent = nil
 	c.mu.Unlock()
-	// Locking when the link drops: after the chosen delay, unless it came back.
+	// Locking when the link drops: after the chosen delay, if the phone is still being looked for then.
 	if p.Bool("lockWhenAway") {
 		delay := time.Duration(max(5, p.Int("lockDelay"))) * time.Second
 		time.AfterFunc(delay, func() {
 			c.mu.Lock()
 			still := c.presence.goneGen == gen
 			c.mu.Unlock()
-			if still && p.Bool("lockWhenAway") {
+			ph := c.link.State().Phase
+			if still && p.Bool("lockWhenAway") && (ph == link.PhaseSearching || ph == link.PhaseConnecting) {
 				c.lockComputer("the phone went away")
 			}
 		})
