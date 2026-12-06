@@ -51,7 +51,7 @@ func (winScreen) Watch(func(bool), func(), func()) {}
 func battery() (int, bool, bool) {
 	var s struct {
 		ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag byte
-		BatteryLifeTime, BatteryFullLifeTime                           uint32
+		BatteryLifeTime, BatteryFullLifeTime                            uint32
 	}
 	if r, _, _ := getPowerStatus.Call(uintptr(unsafe.Pointer(&s))); r == 0 || s.BatteryFlag == 128 || s.BatteryLifePercent > 100 {
 		return -1, false, false
@@ -63,4 +63,3 @@ func battery() (int, bool, bool) {
 func markDownloaded(path string) {
 	_ = os.WriteFile(path+":Zone.Identifier", []byte("[ZoneTransfer]\r\nZoneId=3\r\n"), 0o644)
 }
-

@@ -1,0 +1,646 @@
+package core
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"time"
+
+	"gooblink/internal/heur"
+	"gooblink/internal/proto"
+)
+
+// Music both ways. The phone's player shows in the panel and is controlled from it; what plays on the computer
+// comes from media sources (contracts/media-source.md: GoobMusic, and any other source that implements it) and
+// is shown on the phone and controlled from there; hand-over moves the music from one to the other.
+
+// SourceInfo is a media source on the computer.
+type SourceInfo struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Playing    bool   `json:"playing"`
+	LastActive int64  `json:"-"`
+	PlayItems  bool   `json:"playItems"` // it can take a hand-over
+}
+
+// ComputerMedia is what a source plays.
+type ComputerMedia struct {
+	Source   string    `json:"source"`
+	App      string    `json:"app"`
+	Title    string    `json:"title"`
+	Artist   string    `json:"artist"`
+	Album    string    `json:"album"`
+	Duration float64   `json:"duration"` // seconds, 0 for a stream
+	Position float64   `json:"position"` // seconds, as of At
+	At       time.Time `json:"at"`
+	Playing  bool      `json:"playing"`
+	Rate     float64   `json:"rate"`
+	ArtID    string    `json:"-"`
+}
+
+// Now is the position now.
+func (m ComputerMedia) Now() float64 {
+	p := m.Position
+	if m.Playing {
+		r := m.Rate
+		if r <= 0 {
+			r = 1
+		}
+		p += time.Since(m.At).Seconds() * r
+	}
+	if m.Duration > 0 && p > m.Duration {
+		p = m.Duration
+	}
+	return p
+}
+
+// QueueItem is a song in a queue.
+type QueueItem struct {
+	Title    string  `json:"title"`
+	Artist   string  `json:"artist,omitempty"`
+	Album    string  `json:"album,omitempty"`
+	Duration float64 `json:"duration,omitempty"`
+}
+
+// MediaSource is every media source on the computer, as one (internal/media).
+type MediaSource interface {
+	Sources() []SourceInfo
+	// State of one source; ok false when it plays nothing.
+	State(id string) (ComputerMedia, bool)
+	// Command: play, pause, togglePlay, next, previous, seek (value in seconds), setVolume (value 0–1).
+	Command(id, cmd string, value float64) error
+	Artwork(id, artID string) ([]byte, error)
+	// Upcoming is what the source plays after the current song.
+	Upcoming(id string) []QueueItem
+	// PlayItems hands music over to the source: items in order, starting with start at position seconds.
+	PlayItems(id string, items []QueueItem, start int, position float64, paused bool) error
+	// Changes is signalled whenever a source changes what it plays.
+	Changes() <-chan struct{}
+}
+
+// PhoneMedia is what the phone's player plays.
+type PhoneMedia struct {
+	Pkg      string         `json:"pkg"`
+	App      string         `json:"app"`
+	Title    string         `json:"title"`
+	Artist   string         `json:"artist"`
+	Album    string         `json:"album"`
+	Duration float64        `json:"duration"`
+	Position float64        `json:"position"`
+	At       time.Time      `json:"at"`
+	Playing  bool           `json:"playing"`
+	Rate     float64        `json:"rate"`
+	Art      string         `json:"art,omitempty"` // data: URL
+	ArtHash  string         `json:"-"`
+	Sessions []PhoneSession `json:"sessions"`
+	Sel      string         `json:"sel"`
+	Search   bool           `json:"search"`
+	Queue    bool           `json:"queue"`
+}
+
+// PhoneSession is a player on the phone.
+type PhoneSession struct {
+	Pkg     string `json:"pkg"`
+	App     string `json:"app"`
+	Playing bool   `json:"playing"`
+}
+
+func (m PhoneMedia) now() float64 {
+	return ComputerMedia{Duration: m.Duration, Position: m.Position, At: m.At, Playing: m.Playing, Rate: m.Rate}.Now()
+}
+
+type mediaState struct {
+	lastKey      string
+	lastPos      float64
+	lastAt       time.Time
+	lastRate     float64
+	artHash      string
+	artSource    string
+	artID        string
+	phoneArt     map[string]string
+	left         *PhoneMedia // what the phone played when it was last heard
+	leftQueue    []QueueItem
+	handoffAsked time.Time
+	snapKey      string
+	snapGen      int
+	moving       string // a title asked of the phone's player; the computer pauses once it plays
+	movingUntil  time.Time
+}
+
+func (c *Core) startMedia() {
+	c.mu.Lock()
+	c.media.phoneArt = map[string]string{}
+	c.mu.Unlock()
+	if c.cfg.Media == nil {
+		return
+	}
+	go func() {
+		for {
+			select {
+			case <-c.ctx.Done():
+				return
+			case <-c.cfg.Media.Changes():
+				c.pushMedia(false)
+				c.snapshotSoon()
+			case <-time.After(5 * time.Second):
+				c.pushMedia(false)
+			}
+		}
+	}()
+}
+
+// chosen is the source shown on the phone: the one picked, or the newest playing.
+func (c *Core) chosen() string {
+	if c.cfg.Media == nil {
+		return ""
+	}
+	list := c.cfg.Media.Sources()
+	if sel := c.cfg.Prefs.Str("macMediaSource"); sel != "" {
+		for _, s := range list {
+			if s.ID == sel {
+				return sel
+			}
+		}
+	}
+	best, bestPlaying, bestAt := "", false, int64(-1)
+	for _, s := range list {
+		if (s.Playing && !bestPlaying) || (s.Playing == bestPlaying && s.LastActive > bestAt) {
+			best, bestPlaying, bestAt = s.ID, s.Playing, s.LastActive
+		}
+	}
+	return best
+}
+
+func (c *Core) computerNow() (ComputerMedia, bool) {
+	id := c.chosen()
+	if id == "" {
+		return ComputerMedia{}, false
+	}
+	m, ok := c.cfg.Media.State(id)
+	if !ok || m.Title == "" {
+		return ComputerMedia{}, false
+	}
+	return m, true
+}
+
+func (c *Core) computerPlaying() bool { m, ok := c.computerNow(); return ok && m.Playing }
+
+func (c *Core) computerCommand(cmd string, value float64) {
+	if id := c.chosen(); id != "" {
+		if err := c.cfg.Media.Command(id, cmd, value); err != nil {
+			c.cfg.Log("a music command failed: " + err.Error())
+		}
+	}
+}
+
+// ComputerCommand is a button for the computer's music in the panel.
+func (c *Core) ComputerCommand(cmd string, value float64) {
+	c.computerCommand(cmd, value)
+	c.pushMedia(true)
+}
+
+func artHash(source, artID string) string {
+	if artID == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(source + "\x00" + artID))
+	return hex.EncodeToString(h[:8])
+}
+
+func (c *Core) resendMedia() { c.pushMedia(true) }
+
+// pushMedia tells the phone what plays here when that changed (or the position drifted from what it would
+// compute).
+func (c *Core) pushMedia(force bool) {
+	if c.cfg.Media == nil {
+		return
+	}
+	m, ok := c.computerNow()
+	sources := c.cfg.Media.Sources()
+	c.mu.Lock()
+	c.s.Sources = sources
+	if ok {
+		mm := m
+		c.s.Computer = &mm
+	} else {
+		c.s.Computer = nil
+	}
+	c.mu.Unlock()
+	c.changed()
+	if !c.ready() {
+		c.mu.Lock()
+		c.media.lastKey = ""
+		c.mu.Unlock()
+		return
+	}
+	if !c.cfg.Prefs.Bool("sendMacMedia") || !ok {
+		c.mu.Lock()
+		was := c.media.lastKey
+		c.media.lastKey = "none"
+		c.mu.Unlock()
+		if was != "none" || force {
+			c.send(proto.M("media", "title", ""))
+		}
+		return
+	}
+	hash := artHash(m.Source, m.ArtID)
+	sessions := []any{}
+	key := ""
+	for _, s := range sources {
+		sessions = append(sessions, map[string]any{"pkg": s.ID, "app": s.Name, "playing": s.Playing})
+		key += s.ID + boolStr(s.Playing)
+	}
+	sel := c.cfg.Prefs.Str("macMediaSource")
+	rate := 0.0
+	if m.Playing {
+		rate = m.Rate
+		if rate <= 0 {
+			rate = 1
+		}
+	}
+	pos := m.Now()
+	key = m.Title + "|" + m.Artist + "|" + m.Album + "|" + ftoa(m.Duration) + "|" + boolStr(m.Playing) + "|" + hash + "|" + m.App + "|" + sel + "|" + key
+	c.mu.Lock()
+	expected := c.media.lastPos + time.Since(c.media.lastAt).Seconds()*c.media.lastRate
+	if !force && key == c.media.lastKey && abs(pos-expected) < 1.5 {
+		c.mu.Unlock()
+		return
+	}
+	c.media.lastKey, c.media.lastPos, c.media.lastAt, c.media.lastRate = key, pos, time.Now(), rate
+	c.media.artHash, c.media.artSource, c.media.artID = hash, m.Source, m.ArtID
+	c.mu.Unlock()
+	c.send(proto.M("media", "app", m.App, "title", m.Title, "artist", m.Artist, "album", m.Album,
+		"dur", int64(m.Duration*1000), "pos", int64(pos*1000), "playing", m.Playing, "rate", rate, "art", hash,
+		"sessions", sessions, "sel", sel))
+}
+
+func boolStr(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
+
+func ftoa(f float64) string { return time.Duration(f * float64(time.Second)).String() }
+
+func abs(f float64) float64 {
+	if f < 0 {
+		return -f
+	}
+	return f
+}
+
+// mediaMessage handles the music messages from the phone.
+func (c *Core) mediaMessage(m proto.Msg) {
+	switch m.T() {
+	case "media":
+		c.phoneMedia(m)
+	case "art":
+		c.mu.Lock()
+		if pm := c.s.PhoneMedia; pm != nil && pm.ArtHash == m.Str("hash") && m.Str("d") != "" {
+			url := "data:image/jpeg;base64," + m.Str("d")
+			pm.Art = url
+			if len(c.media.phoneArt) > 20 {
+				clear(c.media.phoneArt)
+			}
+			c.media.phoneArt[pm.ArtHash] = url
+		}
+		c.mu.Unlock()
+	case "art_req":
+		hash := m.Str("hash")
+		c.mu.Lock()
+		src, id, ok := c.media.artSource, c.media.artID, hash != "" && hash == c.media.artHash
+		c.mu.Unlock()
+		if ok && c.cfg.Media != nil {
+			go func() {
+				if b, err := c.cfg.Media.Artwork(src, id); err == nil && len(b) > 0 {
+					c.send(proto.M("art", "hash", hash, "d", base64.StdEncoding.EncodeToString(b)))
+				}
+			}()
+		}
+	case "mcmd":
+		if c.cfg.Prefs.Bool("phoneControlsMac") {
+			go c.phoneCommand(m)
+		}
+	case "handoff":
+		if m.Str("to") == "mac" {
+			c.mu.Lock()
+			late := m.Bool("req", false) && c.media.handoffAsked.IsZero()
+			c.media.handoffAsked = time.Time{}
+			c.mu.Unlock()
+			if !late {
+				go c.takeFromPhone(queueItems(m.List("queue")), m.Bool("exposed", true))
+			}
+		} else {
+			go c.MoveToPhone()
+		}
+	case "queue":
+		c.mu.Lock()
+		c.media.leftQueue = queueItems(m.List("queue"))
+		c.mu.Unlock()
+	}
+}
+
+func queueItems(list []proto.Msg) []QueueItem {
+	var out []QueueItem
+	for _, e := range list {
+		if t := e.Str("t"); t != "" {
+			out = append(out, QueueItem{Title: t, Artist: e.Str("a"), Album: e.Str("al")})
+		}
+	}
+	return out
+}
+
+func (c *Core) phoneMedia(m proto.Msg) {
+	if !c.cfg.Prefs.Bool("showPhoneMedia") {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m.Str("title") == "" {
+		c.s.PhoneMedia = nil
+		return
+	}
+	pm := &PhoneMedia{Pkg: m.Str("pkg"), App: m.Str("app"), Title: m.Str("title"), Artist: m.Str("artist"), Album: m.Str("album"),
+		Duration: float64(m.Int("dur", 0)) / 1000, Position: float64(m.Int("pos", 0)) / 1000, At: time.Now(),
+		Playing: m.Bool("playing", false), Rate: m.Float("rate", 1), ArtHash: m.Str("art"), Sel: m.Str("sel"),
+		Search: m.Bool("search", false), Queue: m.Bool("queue", false)}
+	for _, s := range m.List("sessions") {
+		pm.Sessions = append(pm.Sessions, PhoneSession{Pkg: s.Str("pkg"), App: s.Str("app"), Playing: s.Bool("playing", false)})
+	}
+	if pm.ArtHash != "" {
+		if url, ok := c.media.phoneArt[pm.ArtHash]; ok {
+			pm.Art = url
+		} else if c.s.PhoneMedia != nil && c.s.PhoneMedia.ArtHash == pm.ArtHash && c.s.PhoneMedia.Art != "" {
+			pm.Art = c.s.PhoneMedia.Art
+		} else {
+			go c.send(proto.M("art_req", "hash", pm.ArtHash))
+		}
+	}
+	c.s.PhoneMedia = pm
+	pmCopy := *pm
+	c.media.left = &pmCopy
+	// Moving to the phone: once its player plays the song, this computer stops.
+	if c.media.moving != "" && pm.Playing && heur.SameSong(pm.Title, c.media.moving) && time.Now().Before(c.media.movingUntil) {
+		c.media.moving = ""
+		go c.computerCommand("pause", 0)
+	}
+}
+
+// PhoneCommand is a button for the phone's music in the panel: play, pause, next, prev, seek (seconds), volume
+// (0–100), select (pkg).
+func (c *Core) PhoneCommand(cmd string, value float64, pkg string) {
+	m := proto.M("mcmd", "cmd", cmd)
+	switch cmd {
+	case "seek":
+		m["pos"] = int64(value * 1000)
+	case "volume":
+		m["v"] = value
+	case "select":
+		m["pkg"] = pkg
+	}
+	c.send(m)
+}
+
+// A button pressed on the phone for the computer's music.
+func (c *Core) phoneCommand(m proto.Msg) {
+	switch cmd := m.Str("cmd"); cmd {
+	case "play", "pause", "next":
+		c.computerCommand(cmd, 0)
+	case "prev":
+		c.computerCommand("previous", 0)
+	case "seek":
+		c.computerCommand("seek", float64(m.Int("pos", 0))/1000)
+	case "volume":
+		v := m.Float("v", 0)
+		if v > 1 {
+			v /= 100
+		}
+		c.computerCommand("setVolume", v)
+	case "select":
+		c.cfg.Prefs.Set("macMediaSource", m.Str("pkg"))
+	case "playsearch":
+		// The phone hands its music over (its own button, or the hand-over it was asked for).
+		pm := PhoneMedia{Title: m.Str("title"), Artist: m.Str("artist"), Album: m.Str("album"),
+			Position: float64(m.Int("pos", 0)) / 1000, At: time.Now(), Playing: m.Bool("playing", true), Rate: 1}
+		c.playHere(pm, queueItems(m.List("queue")))
+		return
+	}
+	time.Sleep(300 * time.Millisecond)
+	c.pushMedia(true)
+}
+
+// ---- hand-over ----
+
+// handOverTarget is the source that takes music from the phone: the one chosen if it can, else the first that can.
+func (c *Core) handOverTarget() (SourceInfo, bool) {
+	if c.cfg.Media == nil {
+		return SourceInfo{}, false
+	}
+	list := c.cfg.Media.Sources()
+	sel := c.cfg.Prefs.Str("macMediaSource")
+	for _, s := range list {
+		if s.ID == sel && s.PlayItems {
+			return s, true
+		}
+	}
+	for _, s := range list {
+		if s.PlayItems {
+			return s, true
+		}
+	}
+	return SourceInfo{}, false
+}
+
+func (c *Core) canHandOff() bool {
+	if !c.cfg.Prefs.Bool("handoff") {
+		c.Say("Moving music is switched off (Settings › Media)")
+		return false
+	}
+	return true
+}
+
+// MoveToComputer carries on here with what the phone plays: the phone is asked for its queue first.
+func (c *Core) MoveToComputer() {
+	if !c.canHandOff() {
+		return
+	}
+	c.mu.Lock()
+	pm := c.s.PhoneMedia
+	c.mu.Unlock()
+	if pm == nil {
+		c.Say("Nothing is playing on the phone")
+		return
+	}
+	asked := time.Now()
+	c.mu.Lock()
+	c.media.handoffAsked = asked
+	c.mu.Unlock()
+	c.send(proto.M("handoff_req"))
+	time.AfterFunc(4*time.Second, func() {
+		c.mu.Lock()
+		still := c.media.handoffAsked.Equal(asked)
+		c.media.handoffAsked = time.Time{}
+		c.mu.Unlock()
+		if still {
+			c.takeFromPhone(nil, true) // no answer: at least the song
+		}
+	})
+}
+
+func (c *Core) takeFromPhone(queue []QueueItem, exposed bool) {
+	if !c.canHandOff() {
+		return
+	}
+	c.mu.Lock()
+	var pm PhoneMedia
+	have := c.s.PhoneMedia != nil
+	if have {
+		pm = *c.s.PhoneMedia
+	}
+	c.mu.Unlock()
+	if !have {
+		c.Say("Nothing is playing on the phone")
+		return
+	}
+	if !exposed && len(queue) == 0 {
+		c.Say("Looking for " + pm.Title + "… (" + pm.App + " keeps its queue to itself)")
+	}
+	if c.playHere(pm, queue) {
+		c.PhoneCommand("pause", 0, "")
+	}
+}
+
+// playHere starts the phone's song (and what was up next) on a source here, from where the phone would be now.
+func (c *Core) playHere(pm PhoneMedia, queue []QueueItem) bool {
+	t, ok := c.handOverTarget()
+	if !ok {
+		c.Say("Moving music here needs a player that takes it, such as GoobMusic")
+		return false
+	}
+	items := append([]QueueItem{{Title: pm.Title, Artist: pm.Artist, Album: pm.Album, Duration: pm.Duration}}, queue...)
+	if len(items) > 200 {
+		items = items[:200]
+	}
+	pos := pm.now()
+	start := 0
+	// Past the end of that song while it went on playing: from the next one.
+	if pm.Duration > 0 && pos >= pm.Duration-1 && len(items) > 1 {
+		start, pos = 1, 0
+	}
+	c.Say("Looking for " + items[start].Title + "…")
+	if err := c.cfg.Media.PlayItems(t.ID, items, start, pos, !pm.Playing); err != nil {
+		c.Say(t.Name + " couldn't play it: " + err.Error())
+		return false
+	}
+	c.Say("Playing on this computer in " + t.Name)
+	return true
+}
+
+// MoveToPhone carries on on the phone with what plays here: the phone's player is asked for the song by name,
+// with what was up next, and this computer pauses once the phone plays it.
+func (c *Core) MoveToPhone() {
+	if !c.canHandOff() {
+		return
+	}
+	m, ok := c.computerNow()
+	if !ok {
+		c.Say("Nothing is playing on this computer")
+		return
+	}
+	c.mu.Lock()
+	var pm PhoneMedia
+	have := c.s.PhoneMedia != nil
+	if have {
+		pm = *c.s.PhoneMedia
+	}
+	c.mu.Unlock()
+	if !have {
+		c.Say("Open a music app on the phone first")
+		return
+	}
+	if !pm.Search && !pm.Queue {
+		c.Say(pm.App + " can't be asked to play a song by name")
+		return
+	}
+	queue := []any{}
+	for _, q := range c.cfg.Media.Upcoming(m.Source) {
+		if len(queue) == 100 {
+			break
+		}
+		queue = append(queue, map[string]any{"t": q.Title, "a": q.Artist, "al": q.Album})
+	}
+	c.mu.Lock()
+	c.media.moving, c.media.movingUntil = m.Title, time.Now().Add(15*time.Second)
+	c.mu.Unlock()
+	c.send(proto.M("mcmd", "cmd", "playsearch", "title", m.Title, "artist", m.Artist, "album", m.Album,
+		"pos", int64(m.Now()*1000), "playing", m.Playing, "pkg", pm.Pkg, "queue", queue))
+	c.Say("Asking " + pm.App + " for " + m.Title + "…")
+	time.AfterFunc(15*time.Second, func() {
+		c.mu.Lock()
+		missed := c.media.moving == m.Title
+		c.media.moving = ""
+		c.mu.Unlock()
+		if missed {
+			c.Say(pm.App + " didn't find " + m.Title)
+		}
+	})
+}
+
+// TakeLeftBehind carries on here with what the phone played when it was last heard.
+func (c *Core) TakeLeftBehind() {
+	if !c.canHandOff() {
+		return
+	}
+	c.mu.Lock()
+	left, queue := c.media.left, c.media.leftQueue
+	c.mu.Unlock()
+	if left == nil {
+		c.Say("Nothing was playing on the phone")
+		return
+	}
+	c.playHere(*left, queue)
+}
+
+// ---- what the phone carries on with while this computer sleeps ----
+
+func (c *Core) snapshotSoon() {
+	c.mu.Lock()
+	c.media.snapGen++
+	gen := c.media.snapGen
+	c.mu.Unlock()
+	time.AfterFunc(2*time.Second, func() {
+		m, _ := c.computerNow()
+		key := m.Title + "|" + m.Artist + "|" + boolStr(m.Playing)
+		c.mu.Lock()
+		go_ := c.media.snapGen == gen && key != c.media.snapKey
+		if go_ {
+			c.media.snapKey = key
+		}
+		c.mu.Unlock()
+		if go_ {
+			c.sendSnapshot(false)
+		}
+	})
+}
+
+func (c *Core) snapshotToPhone() { c.sendSnapshot(false) }
+
+func (c *Core) sendSnapshot(sleeping bool) {
+	p := c.cfg.Prefs
+	if !c.ready() || !p.Bool("handoff") || !p.Bool("sleepSnapshot") || c.cfg.Media == nil {
+		return
+	}
+	m, _ := c.computerNow()
+	queue := []any{}
+	if m.Title != "" {
+		for _, q := range c.cfg.Media.Upcoming(m.Source) {
+			if len(queue) == 100 {
+				break
+			}
+			queue = append(queue, map[string]any{"t": q.Title, "a": q.Artist, "al": q.Album})
+		}
+	}
+	c.send(proto.M("mac_snap", "title", m.Title, "artist", m.Artist, "album", m.Album, "pos", int64(m.Now()*1000),
+		"dur", int64(m.Duration*1000), "playing", m.Playing, "sleeping", sleeping, "queue", queue))
+}

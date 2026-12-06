@@ -1,0 +1,569 @@
+package core_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"gooblink/internal/core"
+	"gooblink/internal/heur"
+	"gooblink/internal/link"
+	"gooblink/internal/phonesim"
+	"gooblink/internal/proto"
+)
+
+// ---- fakes for the system ----
+
+type notifier struct {
+	mu      sync.Mutex
+	posted  []core.Notice
+	removed []string
+}
+
+func (n *notifier) Post(x core.Notice) error {
+	n.mu.Lock()
+	n.posted = append(n.posted, x)
+	n.mu.Unlock()
+	return nil
+}
+func (n *notifier) Remove(ids ...string) {
+	n.mu.Lock()
+	n.removed = append(n.removed, ids...)
+	n.mu.Unlock()
+}
+func (n *notifier) find(id string) (core.Notice, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, p := range n.posted {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return core.Notice{}, false
+}
+func (n *notifier) count() int { n.mu.Lock(); defer n.mu.Unlock(); return len(n.posted) }
+
+type clipboard struct {
+	mu        sync.Mutex
+	seq       int64
+	text      string
+	concealed bool
+	png       []byte
+}
+
+func (c *clipboard) Seq() int64 { c.mu.Lock(); defer c.mu.Unlock(); return c.seq }
+func (c *clipboard) Text() (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.text, c.png == nil
+}
+func (c *clipboard) Concealed() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.concealed }
+func (c *clipboard) HasFiles() bool  { return false }
+func (c *clipboard) PNG() ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.png, c.png != nil
+}
+func (c *clipboard) SetText(s string) error {
+	c.mu.Lock()
+	c.text, c.png, c.concealed = s, nil, false
+	c.seq++
+	c.mu.Unlock()
+	return nil
+}
+func (c *clipboard) SetPNG(b []byte) error {
+	c.mu.Lock()
+	c.png = b
+	c.seq++
+	c.mu.Unlock()
+	return nil
+}
+func (c *clipboard) copy(s string, concealed bool) {
+	c.SetText(s)
+	c.mu.Lock()
+	c.concealed = concealed
+	c.mu.Unlock()
+}
+func (c *clipboard) get() string { c.mu.Lock(); defer c.mu.Unlock(); return c.text }
+
+type screen struct {
+	mu     sync.Mutex
+	locks  int
+	onLock func(bool)
+}
+
+func (s *screen) Lock() error {
+	s.mu.Lock()
+	s.locks++
+	f := s.onLock
+	s.mu.Unlock()
+	if f != nil {
+		go f(true)
+	}
+	return nil
+}
+func (s *screen) IdleSeconds() float64 { return 1 }
+func (s *screen) FrontApp() string     { return "dev.example.editor" }
+func (s *screen) Watch(onLock func(bool), _, _ func()) {
+	s.mu.Lock()
+	s.onLock = onLock
+	s.mu.Unlock()
+}
+func (s *screen) count() int { s.mu.Lock(); defer s.mu.Unlock(); return s.locks }
+func (s *screen) userLocks() {
+	s.mu.Lock()
+	f := s.onLock
+	s.mu.Unlock()
+	f(true)
+}
+
+type system struct{ downloads string }
+
+func (s system) ComputerName() string       { return "Test Computer" }
+func (s system) Battery() (int, bool, bool) { return 80, true, true }
+func (s system) RunShortcut(string) error   { return nil }
+func (s system) OpenURL(string) error       { return nil }
+func (s system) MarkDownloaded(string)      {}
+func (s system) Downloads() string          { return s.downloads }
+
+type banners struct{ list []heur.Banner }
+
+func (b banners) Allowed() bool          { return true }
+func (b banners) Ask()                   {}
+func (b banners) Current() []heur.Banner { return b.list }
+
+// media is one fake source.
+type media struct {
+	mu      sync.Mutex
+	state   core.ComputerMedia
+	cmds    []string
+	played  [][]core.QueueItem
+	start   int
+	pos     float64
+	changes chan struct{}
+}
+
+func newMedia() *media {
+	return &media{changes: make(chan struct{}, 8), state: core.ComputerMedia{Source: "dev.goob.testsource", App: "Test source",
+		Title: "Song A", Artist: "Artist A", Album: "Album A", Duration: 200, Position: 10, At: time.Now(), Playing: true, Rate: 1, ArtID: "art1"}}
+}
+func (m *media) Sources() []core.SourceInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return []core.SourceInfo{{ID: "dev.goob.testsource", Name: "Test source", Playing: m.state.Playing, PlayItems: true}}
+}
+func (m *media) State(string) (core.ComputerMedia, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state, true
+}
+func (m *media) Command(_, cmd string, v float64) error {
+	m.mu.Lock()
+	m.cmds = append(m.cmds, fmt.Sprintf("%s %g", cmd, v))
+	if cmd == "pause" {
+		m.state.Playing = false
+	}
+	m.mu.Unlock()
+	return nil
+}
+func (m *media) Artwork(string, string) ([]byte, error) { return []byte("jpeg"), nil }
+func (m *media) Upcoming(string) []core.QueueItem {
+	return []core.QueueItem{{Title: "Song B", Artist: "Artist B"}}
+}
+func (m *media) PlayItems(_ string, items []core.QueueItem, start int, pos float64, _ bool) error {
+	m.mu.Lock()
+	m.played = append(m.played, items)
+	m.start, m.pos = start, pos
+	m.mu.Unlock()
+	return nil
+}
+func (m *media) Changes() <-chan struct{} { return m.changes }
+func (m *media) commands() []string       { m.mu.Lock(); defer m.mu.Unlock(); return slices.Clone(m.cmds) }
+
+type keys struct{ k []byte }
+
+func (k *keys) Load() ([]byte, error) { return k.k, nil }
+func (k *keys) Save(b []byte) error   { k.k = b; return nil }
+func (k *keys) Delete() error         { k.k = nil; return nil }
+
+// ---- the rig ----
+
+type rig struct {
+	phone *phonesim.Phone
+	c     *core.Core
+	prefs *core.MemPrefs
+	notes *notifier
+	clip  *clipboard
+	scr   *screen
+	media *media
+	dl    string
+}
+
+func newRig(t *testing.T, set map[string]any) *rig {
+	t.Helper()
+	key := proto.Random(32)
+	r := &rig{phone: phonesim.New(phonesim.Options{Silence: 10 * time.Second}), prefs: core.NewMemPrefs(), notes: &notifier{},
+		clip: &clipboard{seq: 1}, scr: &screen{}, media: newMedia(), dl: t.TempDir()}
+	r.phone.SetKey(key)
+	for k, v := range set {
+		r.prefs.Set(k, v)
+	}
+	r.c = core.New(core.Config{
+		Radio: r.phone.Radio(), Keys: &keys{key},
+		Timing: link.Timing{Tick: 100 * time.Millisecond, Silence: 5 * time.Second, Ping: time.Second, Write: 2 * time.Second,
+			Prove: time.Second, Probe: time.Second, Retry: 50 * time.Millisecond},
+		Prefs: r.prefs, Notifier: r.notes, Clipboard: r.clip, Screen: r.scr, System: system{r.dl},
+		Banners: banners{[]heur.Banner{{App: "Chat", Title: "Sam", Body: "this one is on the computer already", All: "Chat, Sam, this one is on the computer already"}}},
+		Media:   r.media, Temp: t.TempDir(), Icons: t.TempDir(),
+		Addresses: func() []string { return []string{"127.0.0.1"} },
+		ClipEvery: 50 * time.Millisecond,
+	})
+	r.prefs.On = r.c.SettingChanged
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	r.c.Start(ctx)
+	r.wait(t, "ready", func() bool { return r.c.Link().Ready() && r.phone.Ready() })
+	return r
+}
+
+func (r *rig) wait(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited in vain for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (r *rig) sent(t string) []proto.Msg { return r.phone.Received(t) }
+
+// ---- notifications ----
+
+func TestNotificationsInDismissReplyActOpen(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.Post(phonesim.Notif{Key: "k1", Pkg: "dev.example.chat", App: "Chat", Title: "Alex", Text: "Lunch?", CanReply: true, Actions: []string{"Mark read"}})
+	r.wait(t, "banner", func() bool { _, ok := r.notes.find("phone.k1"); return ok })
+	n, _ := r.notes.find("phone.k1")
+	if n.Title != "Alex" || n.Body != "Lunch?" || !n.Reply || len(n.Actions) != 1 || !n.Sound {
+		t.Fatalf("banner %+v", n)
+	}
+	if s := r.c.Snapshot(); len(s.Notifs) != 1 || s.Notifs[0].Actions[0].Title != "Mark read" || !s.Notifs[0].CanReply {
+		t.Fatalf("list %+v", s.Notifs)
+	}
+	r.c.Respond("phone.k1", "reply", "Yes")
+	r.c.Respond("phone.k1", "Mark read", "")
+	r.c.Respond("phone.k1", "", "")
+	r.wait(t, "reply, action, open", func() bool {
+		rec := r.phone.Rec()
+		return len(rec.Replies) == 1 && len(rec.Actions) == 1 && len(rec.Opened) == 1
+	})
+	if rec := r.phone.Rec(); rec.Replies[0] != [2]string{"k1", "Yes"} || rec.Actions[0] != "k1#0" {
+		t.Fatalf("%+v %+v", rec.Replies, rec.Actions)
+	}
+	r.c.Dismiss("k1")
+	r.wait(t, "dismissed", func() bool { return len(r.phone.Rec().Dismissed) == 1 && len(r.phone.Active()) == 0 })
+	if len(r.c.Snapshot().Notifs) != 0 {
+		t.Fatal("still listed")
+	}
+	if len(r.phone.Rec().Dials) != 0 {
+		t.Fatal("dialled")
+	}
+}
+
+func TestNotificationRemovedOnPhone(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.Post(phonesim.Notif{Key: "k2", Pkg: "dev.example.mail", App: "Mail", Title: "Hi", Text: "There"})
+	r.wait(t, "banner", func() bool { _, ok := r.notes.find("phone.k2"); return ok })
+	r.phone.Remove("k2")
+	r.wait(t, "removed", func() bool {
+		r.notes.mu.Lock()
+		defer r.notes.mu.Unlock()
+		return slices.Contains(r.notes.removed, "phone.k2")
+	})
+	if len(r.c.Snapshot().Notifs) != 0 {
+		t.Fatal("still listed")
+	}
+}
+
+func TestBlockedHiddenCodesAndDuplicates(t *testing.T) {
+	r := newRig(t, map[string]any{"blocked": []string{"dev.example.noisy"}, "hideContent": true})
+	r.phone.Post(phonesim.Notif{Key: "b", Pkg: "dev.example.noisy", App: "Noisy", Title: "x", Text: "y"})
+	r.phone.Post(phonesim.Notif{Key: "dup", Pkg: "dev.example.chat", App: "Chat", Title: "Sam", Text: "this one is on the computer already"})
+	r.phone.Post(phonesim.Notif{Key: "code", Pkg: "dev.example.bank", App: "Bank", Title: "Bank", Text: "Your verification code is 482913"})
+	r.wait(t, "code banner", func() bool { _, ok := r.notes.find("phone.code"); return ok })
+	n, _ := r.notes.find("phone.code")
+	if n.Body != "New notification" || !slices.Contains(n.Actions, "Copy 482913") {
+		t.Fatalf("%+v", n)
+	}
+	time.Sleep(1500 * time.Millisecond) // the duplicate check waits 1.2 s
+	if _, ok := r.notes.find("phone.b"); ok {
+		t.Fatal("blocked app shown")
+	}
+	if _, ok := r.notes.find("phone.dup"); ok {
+		t.Fatal("shown twice")
+	}
+	r.c.Respond("phone.code", "Copy 482913", "")
+	if r.clip.get() != "482913" {
+		t.Fatal("code not copied")
+	}
+}
+
+func TestQuietWhenPhoneDND(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.SetDND(true)
+	r.wait(t, "dnd", func() bool { return r.c.Snapshot().DND })
+	r.phone.Post(phonesim.Notif{Key: "q", Pkg: "dev.example.chat", App: "Chat", Title: "A", Text: "B"})
+	r.wait(t, "banner", func() bool { _, ok := r.notes.find("phone.q"); return ok })
+	if n, _ := r.notes.find("phone.q"); n.Sound {
+		t.Fatal("sound while the phone is in Do Not Disturb")
+	}
+}
+
+// ---- clipboard ----
+
+func TestClipboardBothWays(t *testing.T) {
+	r := newRig(t, nil)
+	r.clip.copy("from the computer", false)
+	r.wait(t, "phone has it", func() bool { return r.phone.Clipboard() == "from the computer" })
+	r.clip.copy("a password", true)
+	r.phone.Copy("from the phone")
+	r.wait(t, "computer has it", func() bool { return r.clip.get() == "from the phone" })
+	time.Sleep(900 * time.Millisecond)
+	if n := len(r.sent("clip")); n != 1 {
+		t.Fatalf("%d clips sent (the concealed one or an echo went out)", n)
+	}
+	r.prefs.Set("clipToPhone", false)
+	r.clip.copy("not sent", false)
+	time.Sleep(900 * time.Millisecond)
+	if r.phone.Clipboard() == "not sent" {
+		t.Fatal("sent with the switch off")
+	}
+}
+
+func TestClipboardWaitsForSleepingPhone(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.SetAwake(false)
+	r.wait(t, "asleep", func() bool { return !r.c.Snapshot().Awake })
+	r.clip.copy("waited", false)
+	time.Sleep(900 * time.Millisecond)
+	if r.phone.Clipboard() == "waited" {
+		t.Fatal("sent to a sleeping phone")
+	}
+	r.phone.SetAwake(true)
+	r.wait(t, "delivered on waking", func() bool { return r.phone.Clipboard() == "waited" })
+	if m := r.sent("clip"); m[len(m)-1].Int("age", 0) <= 0 {
+		t.Fatal("no age")
+	}
+}
+
+// ---- status, ring, Do Not Disturb, lock ----
+
+func TestStatusRingDND(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.SetBattery(9, false)
+	r.wait(t, "battery", func() bool { return r.c.Snapshot().Battery == 9 })
+	r.wait(t, "low battery notice", func() bool { _, ok := r.notes.find("local.battery"); return ok })
+	if st := r.sent("status"); len(st) == 0 || st[0].Int("battery", 0) != 80 {
+		t.Fatal("computer's battery not sent")
+	}
+	r.c.Ring(true)
+	r.wait(t, "ringing", func() bool { return r.phone.Rec().Ringing })
+	r.phone.StopRinging()
+	r.wait(t, "stopped", func() bool { return !r.c.Snapshot().Ringing })
+	r.c.SetPhoneDND(true)
+	r.wait(t, "dnd on", func() bool { return r.phone.DND() && r.c.Snapshot().DND })
+	r.c.SilenceCall()
+	r.c.LockPhone()
+	r.wait(t, "silence, lock", func() bool { return r.phone.Rec().Silenced == 1 && r.phone.Rec().Locks == 1 })
+}
+
+func TestPhoneLocksComputer(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.LockMac()
+	r.wait(t, "locked", func() bool { return r.scr.count() == 1 })
+	r.prefs.Set("phoneCanLockMac", false)
+	r.phone.LockMac()
+	time.Sleep(300 * time.Millisecond)
+	if r.scr.count() != 1 {
+		t.Fatal("locked with the switch off")
+	}
+}
+
+func TestLockPhoneWithComputer(t *testing.T) {
+	r := newRig(t, map[string]any{"lockPhoneWithMac": true})
+	r.scr.userLocks()
+	r.wait(t, "phone locked", func() bool { return r.phone.Rec().Locks == 1 })
+}
+
+func TestLockWhenSignalWeak(t *testing.T) {
+	r := newRig(t, map[string]any{"lockWhenAway": true, "lockDelay": 5, "lockLevel": -80})
+	r.phone.SetRSSI(-60)
+	r.wait(t, "signal", func() bool { s := r.c.Snapshot().Signal; return s != nil && *s > -70 })
+	r.phone.SetRSSI(-95)
+	r.wait(t, "queue asked when parting", func() bool { return len(r.sent("queue_req")) > 0 && len(r.sent("mac_snap")) > 0 })
+	time.Sleep(3 * time.Second)
+	if r.scr.count() != 0 {
+		t.Fatal("locked before the delay")
+	}
+	r.wait(t, "locked", func() bool { return r.scr.count() == 1 })
+}
+
+func TestLockWhenLinkDrops(t *testing.T) {
+	r := newRig(t, map[string]any{"lockWhenAway": true, "lockDelay": 5, "lockBySignal": false})
+	r.phone.SetInRange(false)
+	r.wait(t, "down", func() bool { return !r.c.Link().Ready() })
+	r.wait(t, "locked", func() bool { return r.scr.count() == 1 })
+}
+
+func TestComingBackInTimeDoesNotLock(t *testing.T) {
+	r := newRig(t, map[string]any{"lockWhenAway": true, "lockDelay": 5, "lockBySignal": false})
+	r.phone.SetInRange(false)
+	r.wait(t, "down", func() bool { return !r.c.Link().Ready() })
+	r.phone.SetInRange(true)
+	r.wait(t, "back", func() bool { return r.c.Link().Ready() })
+	time.Sleep(5 * time.Second)
+	if r.scr.count() != 0 {
+		t.Fatal("locked although the phone came back")
+	}
+}
+
+// ---- music ----
+
+func TestComputerMusicOnPhone(t *testing.T) {
+	r := newRig(t, nil)
+	r.wait(t, "media on the phone", func() bool {
+		m := r.phone.Rec().MacMedia
+		return m != nil && m.Str("title") == "Song A" && m.Str("artData") != ""
+	})
+	if m := r.phone.Rec().MacMedia; m.Int("dur", 0) != 200000 || len(m.List("sessions")) != 1 {
+		t.Fatalf("%v", m)
+	}
+	r.phone.ControlMac("next")
+	r.phone.ControlMac("seek", "pos", 30000)
+	r.wait(t, "commands", func() bool { return len(r.media.commands()) == 2 })
+	if c := r.media.commands(); c[0] != "next 0" || c[1] != "seek 30" {
+		t.Fatal(c)
+	}
+	r.prefs.Set("phoneControlsMac", false)
+	r.phone.ControlMac("pause")
+	time.Sleep(300 * time.Millisecond)
+	if len(r.media.commands()) != 2 {
+		t.Fatal("obeyed with the switch off")
+	}
+	r.prefs.Set("sendMacMedia", false)
+	r.wait(t, "cleared on the phone", func() bool { return r.phone.Rec().MacMedia == nil })
+}
+
+func phoneSong(playing bool) proto.Msg {
+	return proto.M("media", "pkg", "dev.example.player", "app", "Player", "title", "Phone Song", "artist", "Phone Artist",
+		"dur", 180000, "pos", 60000, "playing", playing, "rate", 1.0, "art", "", "search", true, "queue", true,
+		"sessions", []any{map[string]any{"pkg": "dev.example.player", "app": "Player", "playing": playing}})
+}
+
+func TestPhoneMusicAndHandOver(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.SetMedia(phoneSong(true))
+	r.wait(t, "phone media", func() bool { m := r.c.Snapshot().PhoneMedia; return m != nil && m.Title == "Phone Song" })
+	r.c.PhoneCommand("pause", 0, "")
+	r.wait(t, "mcmd", func() bool { return len(r.phone.Rec().MediaCmds) == 1 })
+	// To this computer, with the phone's queue: the source gets the song and its queue from where the phone is.
+	r.c.MoveToComputer()
+	r.wait(t, "played here", func() bool { r.media.mu.Lock(); defer r.media.mu.Unlock(); return len(r.media.played) == 1 })
+	r.media.mu.Lock()
+	items, pos := r.media.played[0], r.media.pos
+	r.media.mu.Unlock()
+	if items[0].Title != "Phone Song" || pos < 59 || pos > 62 {
+		t.Fatalf("%+v at %v", items, pos)
+	}
+	r.wait(t, "phone paused", func() bool {
+		c := r.phone.Rec().MediaCmds
+		return len(c) == 2 && c[1].Str("cmd") == "pause"
+	})
+	// To the phone: the phone's player is asked for the song by name, with what is up next here.
+	r.c.MoveToPhone()
+	r.wait(t, "playsearch", func() bool {
+		c := r.phone.Rec().MediaCmds
+		return len(c) == 3 && c[2].Str("cmd") == "playsearch"
+	})
+	ps := r.phone.Rec().MediaCmds[2]
+	if ps.Str("title") != "Song A" || len(ps.List("queue")) != 1 || ps.Str("pkg") != "dev.example.player" {
+		t.Fatalf("%v", ps)
+	}
+	// Once the phone plays it, the computer pauses.
+	m := phoneSong(true)
+	m["title"] = "Song A"
+	r.phone.SetMedia(m)
+	r.wait(t, "computer paused", func() bool { return slices.Contains(r.media.commands(), "pause 0") })
+}
+
+func TestPhoneButtonHandsOver(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.SetMedia(phoneSong(true))
+	r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
+	r.phone.Handoff("mac")
+	r.wait(t, "played here", func() bool { r.media.mu.Lock(); defer r.media.mu.Unlock(); return len(r.media.played) == 1 })
+}
+
+func TestSnapshotForSleep(t *testing.T) {
+	r := newRig(t, nil)
+	r.wait(t, "snapshot after connecting", func() bool { m := r.phone.Rec().MacSnap; return m != nil && m.Str("title") == "Song A" })
+	if q := r.phone.Rec().MacSnap.List("queue"); len(q) != 1 || q[0].Str("t") != "Song B" {
+		t.Fatal("queue")
+	}
+}
+
+// ---- files through the core ----
+
+func TestFileFromPhoneLandsInDownloads(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.ShareFile("note.txt", []byte("hello"), "")
+	r.wait(t, "file", func() bool { _, err := os.Stat(filepath.Join(r.dl, "note.txt")); return err == nil })
+	r.wait(t, "notice", func() bool {
+		r.notes.mu.Lock()
+		defer r.notes.mu.Unlock()
+		for _, n := range r.notes.posted {
+			if strings.HasPrefix(n.ID, "local.file.") && strings.Contains(n.Body, "note.txt") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestFileToPhone(t *testing.T) {
+	r := newRig(t, nil)
+	p := filepath.Join(t.TempDir(), "photo.jpg")
+	os.WriteFile(p, []byte("not really a photo"), 0o600)
+	r.c.SendFiles([]string{p})
+	select {
+	case res := <-r.phone.FileResults():
+		if !res.OK || string(res.Data) != "not really a photo" {
+			t.Fatalf("%+v", res)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal(errors.New("nothing arrived"))
+	}
+}
+
+func TestClipPictureFromPhone(t *testing.T) {
+	r := newRig(t, nil)
+	r.phone.ShareFile("Clipboard.png", []byte("\x89PNG fake"), "clip")
+	r.wait(t, "picture on the clipboard", func() bool {
+		r.clip.mu.Lock()
+		defer r.clip.mu.Unlock()
+		return string(r.clip.png) == "\x89PNG fake"
+	})
+	time.Sleep(900 * time.Millisecond)
+	if len(r.sent("file_offer")) != 0 {
+		t.Fatal("sent back")
+	}
+}

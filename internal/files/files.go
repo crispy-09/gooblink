@@ -483,12 +483,12 @@ func (t *Transfers) serve(w wire) {
 }
 
 type meter struct {
-	t       *Transfers
-	p       Progress
-	total   int64
-	began   time.Time
-	shown   time.Time
-	quiet   bool
+	t     *Transfers
+	p     Progress
+	total int64
+	began time.Time
+	shown time.Time
+	quiet bool
 }
 
 func (t *Transfers) meter(j *job, sending bool) *meter {

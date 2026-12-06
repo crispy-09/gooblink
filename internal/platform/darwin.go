@@ -43,9 +43,9 @@ type macClipboard struct{}
 // NewClipboard is NSPasteboard's general pasteboard.
 func NewClipboard() Clipboard { return macClipboard{} }
 
-func (macClipboard) Seq() int64       { return int64(C.pf_pb_seq()) }
-func (macClipboard) Concealed() bool  { return C.pf_pb_concealed() != 0 }
-func (macClipboard) HasFiles() bool   { return C.pf_pb_has_files() != 0 }
+func (macClipboard) Seq() int64      { return int64(C.pf_pb_seq()) }
+func (macClipboard) Concealed() bool { return C.pf_pb_concealed() != 0 }
+func (macClipboard) HasFiles() bool  { return C.pf_pb_has_files() != 0 }
 func (macClipboard) Text() (string, bool) {
 	p := C.pf_pb_text()
 	if p == nil {
@@ -332,4 +332,3 @@ func (w *macWiFi) Leave(ssid string) {
 	time.Sleep(time.Second)
 	exec.Command("/usr/sbin/networksetup", "-setairportpower", w.device(), "on").Run()
 }
-

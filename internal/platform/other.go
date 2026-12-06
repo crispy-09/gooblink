@@ -38,7 +38,9 @@ func (k keyring_) Load() ([]byte, error) {
 	return hex.DecodeString(s) // stored as hex text: the stores hold strings
 }
 
-func (k keyring_) Save(b []byte) error { return keyring.Set(k.service, k.account, hex.EncodeToString(b)) }
+func (k keyring_) Save(b []byte) error {
+	return keyring.Set(k.service, k.account, hex.EncodeToString(b))
+}
 func (k keyring_) Delete() error {
 	err := keyring.Delete(k.service, k.account)
 	if errors.Is(err, keyring.ErrNotFound) {
@@ -119,9 +121,9 @@ type otherSystem struct{}
 // NewSystem is Windows or Linux.
 func NewSystem() System { return otherSystem{} }
 
-func (otherSystem) ComputerName() string { n, _ := os.Hostname(); return n }
+func (otherSystem) ComputerName() string       { n, _ := os.Hostname(); return n }
 func (otherSystem) Battery() (int, bool, bool) { return battery() }
-func (otherSystem) RunShortcut(string) error     { return ErrUnsupported } // no Shortcuts app; plan: run a script the user picks
+func (otherSystem) RunShortcut(string) error   { return ErrUnsupported } // no Shortcuts app; plan: run a script the user picks
 func (otherSystem) OpenURL(u string) error {
 	u = heur.WebAddress(u)
 	if u == "" {
@@ -167,6 +169,6 @@ type noWiFi struct{}
 // NewWiFi can't join networks on this system yet.
 func NewWiFi() WiFi { return noWiFi{} }
 
-func (noWiFi) Address() string            { return "" }
-func (noWiFi) Join(string, string) error  { return ErrUnsupported }
-func (noWiFi) Leave(string)               {}
+func (noWiFi) Address() string           { return "" }
+func (noWiFi) Join(string, string) error { return ErrUnsupported }
+func (noWiFi) Leave(string)              {}

@@ -20,9 +20,14 @@ type memKeys struct {
 }
 
 func (k *memKeys) Load() ([]byte, error) { k.mu.Lock(); defer k.mu.Unlock(); return k.key, nil }
-func (k *memKeys) Save(b []byte) error   { k.mu.Lock(); k.key = append([]byte(nil), b...); k.mu.Unlock(); return nil }
-func (k *memKeys) Delete() error         { k.mu.Lock(); k.key = nil; k.mu.Unlock(); return nil }
-func (k *memKeys) get() []byte           { k.mu.Lock(); defer k.mu.Unlock(); return k.key }
+func (k *memKeys) Save(b []byte) error {
+	k.mu.Lock()
+	k.key = append([]byte(nil), b...)
+	k.mu.Unlock()
+	return nil
+}
+func (k *memKeys) Delete() error { k.mu.Lock(); k.key = nil; k.mu.Unlock(); return nil }
+func (k *memKeys) get() []byte   { k.mu.Lock(); defer k.mu.Unlock(); return k.key }
 
 var fast = link.Timing{Tick: 50 * time.Millisecond, Silence: 600 * time.Millisecond, Ping: 150 * time.Millisecond,
 	Write: 500 * time.Millisecond, Prove: 400 * time.Millisecond, Probe: 300 * time.Millisecond, Retry: 50 * time.Millisecond}

@@ -17,7 +17,9 @@ var codeWords = []string{"code", "otp", "passcode", "password", "verification", 
 // RE2 has no look-around: the boundaries the Swift pattern checks with look-behind and look-ahead are checked by hand.
 var codePattern = regexp.MustCompile(`(?:[A-Za-z]-)?(\d{3}[ -]\d{3}|\d{4,8})`)
 
-func isWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) }
+func isWord(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
+}
 
 // OneTimeCode is the login code in a message, if it reads like one: a run of 4–8 digits in a text that talks
 // about a code. "" when there is none.

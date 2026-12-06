@@ -60,13 +60,13 @@ func newRig(t *testing.T) *rig {
 			}
 		}})
 	r.tr = files.New(files.Config{
-		Send: func(m proto.Msg) { r.mu.Lock(); r.sent = append(r.sent, m); r.mu.Unlock(); r.l.Send(m) },
+		Send:        func(m proto.Msg) { r.mu.Lock(); r.sent = append(r.sent, m); r.mu.Unlock(); r.l.Send(m) },
 		OpenChannel: r.l.OpenChannel,
 		Route:       func() string { r.mu.Lock(); defer r.mu.Unlock(); return r.route },
 		Receive:     func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.recv },
 		Downloads:   r.dl, Temp: t.TempDir(),
-		Addresses:   func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.addrs },
-		OnDone:      func(res files.Result) { r.done <- res },
+		Addresses: func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.addrs },
+		OnDone:    func(res files.Result) { r.done <- res },
 	})
 	t.Cleanup(r.tr.Close)
 	r.l.Run(ctx)

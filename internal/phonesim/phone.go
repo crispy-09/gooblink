@@ -32,7 +32,7 @@ type Notif struct {
 	Key, Pkg, App, Title, Text, Sub string
 	Time                            int64
 	Call, Live, Silent              bool
-	Progress                        int // percent, or -1 (for Live ones)
+	Progress                        int  // percent, or -1 (for Live ones)
 	CanReply                        bool // it has a reply action (sent after the buttons)
 	Actions                         []string
 }
@@ -246,8 +246,8 @@ func (pp *pipe) MaxWrite() int {
 
 func (p *Phone) mtu0() int { return p.opt.MTU }
 
-func (pp *pipe) Notifications() <-chan []byte { return pp.notes }
-func (pp *pipe) Done() <-chan struct{}        { return pp.done }
+func (pp *pipe) Notifications() <-chan []byte     { return pp.notes }
+func (pp *pipe) Done() <-chan struct{}            { return pp.done }
 func (pp *pipe) ServicesChanged() <-chan struct{} { return pp.changed }
 
 func (pp *pipe) RSSI(ctx context.Context) (int, error) {
