@@ -1,53 +1,89 @@
 # GoobLink
 
-Links an Android phone and a computer over Bluetooth LE: notifications, music both ways with hand-over, clipboard, files and pictures, calls, Do Not Disturb, locking, the phone's screen. In the ecosystem it gains Windows and Linux versions and the shared UI.
+Links an Android phone and a computer over Bluetooth LE: the phone's notifications (reply, buttons, dismiss), music both ways with hand-over, clipboard both ways, files and pictures both ways, the phone's battery and signal, ringing it, its Do Not Disturb, and locking the computer when the phone leaves.
 
-**Status: working on macOS and Android today**; nothing has moved here yet.
+This folder is the **new desktop GoobLink**: one Go codebase for macOS, Windows and Linux, drawn with [Wails](https://v3.wails.io) and GoobKit, that speaks **the legacy protocol unchanged**, so the phone app in `the legacy GoobLink checkout/android` works with it as it is. The legacy Mac app (`the legacy GoobLink checkout/mac`, Swift) is what the user runs every day; nothing here has replaced it yet.
 
-## What exists
+**Status (first milestone):** the core, the features and the app are written and tested against a **simulated phone** on macOS. **It has not been connected to the real phone**: that was off limits while the legacy app holds the link (see "Not yet tried"). Windows and Linux are **built, not run**.
 
-`the legacy GoobLink checkout` (private repo), with a current `README.md` (features, quirks, security) and `PROTOCOL.md` (everything that goes over the air and between apps):
+## What is here
 
-- `android/`: the phone app (Kotlin, Jetpack Compose). It is the Bluetooth peripheral.
-- `mac/`: the menu bar app (Swift, SwiftUI, CoreBluetooth), with `BridgeCore` (wire format, heuristics, image shrinking; unit-tested against the same vectors as the phone) and a Share-menu extension.
-- A private, signature-checked channel to the other Mac apps (`PrivateChannel.swift`).
-
-## What changes
-
-- **Shared UI:** the settings window and the menu bar panel both move to GoobKit (the panel on the web UI is something GoobKit has to prove first; a thin native shell holding the web view is the fallback).
-- **A portable core:** Bluetooth central, pairing and encryption, the message layer, file transfer and the features that aren't tied to macOS, in one codebase for all three systems.
-- **Windows and Linux versions.**
-- **Touch Bar pieces become GoobBar plugins** (notifications, transfer progress), no longer messages to LyricsBar.
-- **Music goes through media sources** (contract in the root README): GoobLink shows on the phone, and hands over, whichever source is chosen. That replaces today's mix of `media-control`, LyricsBar's own reports and LyricsBar-held Spotify calls. Spotify hand-over becomes the Spotify source's job; GoobLink itself holds no Spotify login. That source is written last of all, so the new GoobLink hands over GoobMusic only until then (today's app keeps its Spotify routes meanwhile).
-- **The phone app stays** as it is, restyled to GoobKit's token sheet.
-- **Notifications go both ways.** Today only the phone's notifications show on the computer. The new GoobLink also shows the computer's notifications on the phone, and each side can dismiss the other's. One notification must never show twice: an app that is on both devices (a chat that notifies on the phone and the computer) is matched and shown once, on the device in use, and a notification mirrored to the other side is never mirrored back.
-- **A command to notify the phone** (`gooblink notify "text"`), so scripts and other tools on the computer can reach the phone.
-
-## What is tied to macOS today (each needs an answer per system)
-
-| Feature | macOS today | Windows / Linux |
+| Part | What it does | Tested |
 | --- | --- | --- |
-| Bluetooth LE central, plus an L2CAP data channel | CoreBluetooth | WinRT Bluetooth; BlueZ over D-Bus. L2CAP channels are the uncertain part |
-| Pairing key storage | Keychain | Credential Manager; Secret Service |
-| Notifications with reply and buttons | UserNotifications | Toasts; D-Bus notifications (GoobMessages desktop does both) |
-| Reading other apps' banners (duplicates), reading a browser's address bar | Accessibility API | UI Automation; AT-SPI, or dropped |
-| What's playing on the computer, and controlling it | `media-control` | SMTC; MPRIS |
-| Locking the screen, knowing it locked | private login call, distributed notification | `LockWorkStation`; logind |
-| Joining the phone's network (direct link) | `networksetup` | `netsh wlan`; NetworkManager |
-| Share menu and Services | app extension | Share target / "Send to"; desktop entries |
-| Checking another app's identity on the local channel | code signature | needs a different trust model |
-| Screen mirroring | launches scrcpy | same, scrcpy runs everywhere |
+| `internal/proto` | Frames, pairing maths (P-256, HKDF, the six-digit code), AES-GCM sessions with counter nonces, message helpers. | The legacy apps' test vectors (all match), pairing, replay, every-bit tampering, reordering, wrong keys, short and oversized input, frames cut at every byte. |
+| `internal/link` | The computer's side of the link: states, pairing with code confirmation, hello and session keys, the ping and silence rules, proving a connection, renewing a stuck radio, services changing, data channels. A port of `Link.swift`. | Against the simulated phone: 17 tests, including replay and tampering from both sides, wrong key ending in "pair again", a phone that goes silent, a radio that never connects, MTU 23. |
+| `internal/phonesim` | A simulated phone that behaves like the Android app (`BleLink.kt`, `Bridge.kt`, `NotifListener.kt`, the file transfers), over a loopback radio. It never dials, whatever it is sent. | Used by every test above and below. |
+| `internal/ble` | Bluetooth LE central. macOS: a small CoreBluetooth shim (cgo). Windows and Linux: [tinygo bluetooth](https://github.com/tinygo-org/bluetooth) (WinRT, BlueZ). | macOS: powers on and scans (`tools/blescan`: 20 devices heard in 8 s); **never connected to anything**. Windows, Linux: **built, not run**. |
+| `internal/files` | Files both ways: the computer listens, the phone connects over Wi-Fi or a Bluetooth data channel (L2CAP), pieces sealed with a key of their own; route choice (best way, Wi-Fi only, Bluetooth only, pictures by Bluetooth); no overwriting ("photo 2.jpg"); names made safe. | Both ways over Wi-Fi (loopback) and the simulated data channel; wrong key, unknown id, cut-off file, unsafe names. |
+| `internal/heur` | Login codes, web addresses, "the same notification", "the same song". A port of `Heuristics.swift`. | The legacy test cases. |
+| `internal/core` | The features on top of the link: notifications (list, banners, dismiss, reply, buttons, open on the phone, codes, duplicates, calls), clipboard both ways, status and low battery, ring, Do Not Disturb, quiet while at the computer, locking (link down, weak signal, from the phone, the phone with the computer), music both ways and hand-over, files, the direct link, shortcuts. A port of `Bridge.swift` and its helpers. | 20 tests against the simulated phone. |
+| `internal/media` | GoobLink as a consumer of media sources (GoobKit's contract): finds the running sources, follows what they play and their queue, commands, artwork, hand-over with `playItems`. | GoobKit's server in-process; and signed, with real programs: **GoobBar's GoobTestSource** (state, queue, artwork, a hand-over it answered "none of these songs") and **GoobMusic** (connected and read its state). |
+| `internal/platform` | What differs per system (see below). | macOS: clipboard change count, idle time, front app, battery, keychain write/read/delete under a test service, Accessibility check, Wi-Fi address. Lock screen and the Wi-Fi join **not run** (they lock the screen and take the computer off its Wi-Fi). |
+| `main.go`, `tray.go`, `service.go`, `wire.go`, `frontend/` | The app: menu bar panel and window on GoobKit, the suite theme, bindings for the frontend. From GoobKit's template. | Run against the simulated phone; every pane and the panel screenshotted. |
 
-## First milestone
+### The app
 
-1. Choose the core's language (open question) and prove the hardest part first: connect to the phone, pair, and exchange encrypted messages from **Windows and Linux**. If Bluetooth can't be made reliable there, the rest doesn't matter.
-2. Port the message layer and one feature end to end (notifications) with the shared UI.
-3. Bring features over in the order the user uses them, keeping the Mac app working throughout.
+- **Menu bar panel** (macOS; the tray opens the window elsewhere): the phone's name, connection, battery and signal; a row of round, one-colour buttons with tooltips (ring, Do Not Disturb, lock the phone, send files, screenshot of the phone), each hidden or shown by its own switch in General; what plays on the phone and here, with hand-over buttons; the notifications with dismiss, reply and open-on-phone.
+- **Window:** *Phone* (the same, larger, with labelled buttons; files dropped on it go to the phone) and the settings panes General, Notifications, Media, Clipboard, Focus, Continuity, Files, Pairing, Appearance. Every feature has its own switch; numbers sit next to their stepper arrows (lock delay, signal level, low-battery level).
+- **Ids:** bundle id, single-instance key and keychain service `dev.goob.link`; settings in `<config folder>/dev.goob.link/settings.json`. None of them is the legacy app's, so the two can't meet.
+- **From a script** (reaches the running app): `GoobLink --ring`, `--phone-dnd on|off`, `--settings <pane>`, and `notify <title> [text]` (proposed, below).
 
-## Open questions
+Design changes from the legacy panes, and why:
 
-- **Core language:** Go (matches Wails and GoobMessages desktop; Bluetooth libraries exist but L2CAP support is thin), Rust (best cross-platform Bluetooth, a second language in the ecosystem), or keep Swift on the Mac and write the others separately (no shared core)?
-- **The Mac app:** rewritten on the shared core, or kept native with only its UI replaced? The native app works well and uses things only macOS has.
-- **Media sources on Windows and Linux:** how GoobLink finds and trusts sources there (see the local channel question).
-- **Local channel off the Mac:** how apps prove who they are to each other without code signatures.
-- **Root-only features** (direct link, phone screenshot, hotspot button) are unchanged on the phone, but joining the phone's network differs per system.
+- *Mirroring* and *Integrations* are gone for now: scrcpy windows aren't built yet, and the integrations were LyricsBar and Goob Message, both retired from the ecosystem (GoobBar plugins replace the Touch Bar part; not written yet).
+- Calls moved into *Notifications* (they arrive as notifications); the Do Not Disturb shortcuts moved to *Focus*; *Continuity* is locking, pages and arrive/leave.
+- A login code is a **"Copy 123456" button on the notification** instead of a second notification: one banner per message.
+- The **phone** is a page of its own in the window, not only the panel, so a keyboard and a bigger list are there when wanted.
+
+### Per system
+
+| Job | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Bluetooth LE central | CoreBluetooth shim: L2CAP, services changed, signal of the connected phone, per-packet write sizes | WinRT via tinygo bluetooth: no signal reading, no services-changed, no L2CAP (files go by Wi-Fi) | BlueZ via tinygo bluetooth: the same gaps |
+| Pairing key | Keychain (`dev.goob.link`) | Credential Manager (go-keyring) | Secret Service (go-keyring) |
+| Notifications with reply and buttons | Wails' notifications service (UserNotifications) | the same service (toasts) | the same service (D-Bus) |
+| Clipboard | NSPasteboard: change count, concealed types, files, pictures | text only, polled (plan: clipboard sequence number and formats) | text only, wl-clipboard or xclip (plan: data-control protocols) |
+| Locking the screen; knowing it locked; sleep and wake | private login call; distributed notifications; workspace notifications | `LockWorkStation`; plan: WTS session and power notifications | `loginctl lock-session`; plan: logind signals |
+| Idle time; front app | CoreGraphics; NSWorkspace | `GetLastInputInfo`; plan for the front app | plan: D-Bus idle monitors |
+| Other apps' banners (duplicates) | Accessibility | plan: UserNotificationListener (needs a packaged app) | likely dropped |
+| Battery | IOKit | `GetSystemPowerStatus` | `/sys/class/power_supply` |
+| Direct link (joining the phone's network) | `networksetup` (**not run**) | plan: `netsh wlan` | plan: NetworkManager |
+| Downloads marked as from elsewhere | quarantine attribute | Zone.Identifier | none |
+| Shortcuts at arrive/leave/calls/DND | Shortcuts app | none (plan: a script the user picks) | none |
+| Media sources | GoobKit `mediasource` (App Group folder, code signatures) | GoobKit `mediasource` (written, not run there) | the same |
+
+Plans for the stubs are written beside them in `internal/platform/other.go`, `windows.go` and `linux.go`.
+
+### Proposed: the computer's notifications on the phone
+
+Designed, with the computer's half built behind a switch that is off (Settings › Notifications › *To the phone*): `GoobLink notify <title> [text]` sends a `mnotif` message, which today's phone app ignores. The design, including how a notification is never shown twice, is in `PROTOCOL.md` ("Proposed"); it needs the phone app's half before it does anything.
+
+### Not built yet
+
+Screen and camera mirroring (scrcpy), the Share menu and Services, the phone's photo for an app here, GoobBar plugins, `--status`, shrinking PNGs before they cross, the phone's hotspot button, Spotify routes (the Spotify source's job), carrying on with a phone queue song by song on the phone side (the phone app does that itself).
+
+### Not yet tried
+
+- **The real phone**, over the air: pairing, the session, every feature. A true over-the-air loop on this Mac alone isn't possible (a Mac can't connect to its own advertisement), and advertising the phone's service UUID here would have drawn in the legacy app. Everything above was proven against the simulated phone over a loopback radio.
+- **Notifications on screen:** the app's banners need a bundled, signed app and the user's permission; tonight's runs used the simulator's quiet notifier.
+- **Windows and Linux:** cross-compiled (Windows: the whole app; Linux: everything but the window, which needs the GTK headers), never run.
+
+## Building and testing
+
+- Tests: `go test -race ./internal/...` (about 50 s); `go test -tags goobdev ./internal/media` (needs the GoobKit folder next to this one).
+- System test on macOS (reads, never changes, the clipboard; writes and deletes one keychain item under `dev.goob.link.test`): `GOOBLINK_TEST_SYSTEM=1 go test -run Darwin ./internal/platform`.
+- App: `wails3 build` (production). A development build, `wails3 build EXTRA_TAGS=goobdev`, can run against the simulated phone: `GOOBLINK_SIM=1 GOOBLINK_KEYCHAIN=memory GOOBLINK_SETTINGS_DIR=<scratch> GOOB_CONFIG_DIR=<scratch> bin/GoobLink` (no Bluetooth, no system notifications, its own clipboard and screen; `GOOBLINK_PANE=<pane>` or `GOOBLINK_PANEL=1` opens at a pane or shows the panel, for screenshots).
+- Signing (needed to reach media sources): `GOOBLINK_SIGN_ID=<identity> scripts/sign-macos.sh [app] [identifier]`, or `--tool <binary> <identifier>`. `tools/mediaprobe` checks the consumer against the sources that run; `tools/blescan` checks that Bluetooth powers on and hears devices (it never connects).
+
+## Quirks
+
+- The media sources' list of consumers names `dev.gooblink.mac`. GoobKit's Go check also accepts identifiers below it (`dev.gooblink.mac.next` reached GoobMusic), but GoobBar's Swift check accepts only exact ones, so GoobTestSource needs `dev.gooblink.mac` itself. See `docs/feedback.md`.
+- On Windows and Linux the connected phone's signal can't be read through tinygo bluetooth, so locking by signal strength is macOS only; locking when the link drops works everywhere.
+
+## Ideas
+
+- A "Copy" button on the panel for the newest login code, not only on its banner.
+- Drag a file onto the menu bar icon to send it.
+- Show which route a file took (Wi-Fi, Bluetooth) in its notice.
+- `--status` as JSON for scripts, as the legacy app had (needs an answer channel to the second launch).
+- Read the phone's signal on Windows through WinRT's `BluetoothLEDevice` directly, outside tinygo bluetooth.

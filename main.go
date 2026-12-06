@@ -36,7 +36,7 @@ func main() {
 	startHidden := slices.Contains(os.Args[1:], "--hidden") // used by autostart: start in the tray
 	// `notify` is for a GoobLink that is already running (it reaches it as a second launch); started on its
 	// own, there is nobody to pass it to.
-	notifyOnly := len(os.Args) > 1 && os.Args[1] == "notify"
+	notifyOnly := len(os.Args) > 1 && isCommand(os.Args[1])
 
 	settings, err := NewSettings(appSettings)
 	if err != nil {
@@ -75,10 +75,7 @@ func main() {
 			// Opening the app again brings its window forward instead of starting a second copy.
 			OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
 				// `GoobLink notify <title> [text]` (proposed): a notification on the phone, from a script.
-				if len(d.Args) >= 3 && d.Args[1] == "notify" {
-					if svc.core != nil {
-						svc.core.NotifyPhone("", d.Args[2], strings.Join(d.Args[3:], " "))
-					}
+				if handleCommand(d.Args[1:], svc, mainWindow) {
 					return
 				}
 				showMain(mainWindow)
@@ -151,4 +148,40 @@ func showMain(w *application.WebviewWindow) {
 			application.Get().Show() // also activates the app, so the window comes to the front
 		}
 	})
+}
+
+// The commands a script can give a running GoobLink (they reach it as a second launch). As in the legacy app they
+// only start actions or switch states; nothing returns content.
+//
+//	GoobLink --ring | --phone-dnd on|off | --settings <pane> | notify <title> [text]
+func isCommand(a string) bool {
+	return a == "notify" || a == "--ring" || a == "--phone-dnd" || a == "--settings"
+}
+
+func handleCommand(args []string, svc *Link, main *application.WebviewWindow) bool {
+	if len(args) == 0 || !isCommand(args[0]) {
+		return false
+	}
+	c := svc.core
+	if c == nil {
+		return true
+	}
+	switch args[0] {
+	case "notify":
+		if len(args) >= 2 {
+			c.NotifyPhone("", args[1], strings.Join(args[2:], " "))
+		}
+	case "--ring":
+		c.Ring(true)
+	case "--phone-dnd":
+		if len(args) >= 2 {
+			c.SetPhoneDND(args[1] == "on")
+		}
+	case "--settings":
+		showMain(main)
+		if len(args) >= 2 {
+			main.EmitEvent("navigate", args[1])
+		}
+	}
+	return true
 }
