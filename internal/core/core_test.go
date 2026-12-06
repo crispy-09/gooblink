@@ -567,3 +567,18 @@ func TestClipPictureFromPhone(t *testing.T) {
 		t.Fatal("sent back")
 	}
 }
+
+func TestNotifyPhoneIsOffByDefault(t *testing.T) {
+	r := newRig(t, nil)
+	if r.c.NotifyPhone("a", "Build done", "All tests passed") {
+		t.Fatal("sent with the switch off")
+	}
+	r.prefs.Set("notifyPhone", true)
+	if !r.c.NotifyPhone("a", "Build done", "All tests passed") {
+		t.Fatal("not sent")
+	}
+	r.wait(t, "mnotif", func() bool { m := r.sent("mnotif"); return len(m) == 1 && m[0].Str("id") == "computer.a" })
+	if len(r.phone.Rec().Errors) != 0 {
+		t.Fatal("the phone objected to an unknown message")
+	}
+}

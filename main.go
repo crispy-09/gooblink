@@ -5,10 +5,12 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"log"
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 
 	"goobkit/theme"
 
@@ -32,6 +34,9 @@ var assets embed.FS
 
 func main() {
 	startHidden := slices.Contains(os.Args[1:], "--hidden") // used by autostart: start in the tray
+	// `notify` is for a GoobLink that is already running (it reaches it as a second launch); started on its
+	// own, there is nobody to pass it to.
+	notifyOnly := len(os.Args) > 1 && os.Args[1] == "notify"
 
 	settings, err := NewSettings(appSettings)
 	if err != nil {
@@ -68,10 +73,24 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: appID,
 			// Opening the app again brings its window forward instead of starting a second copy.
-			OnSecondInstanceLaunch: func(application.SecondInstanceData) { showMain(mainWindow) },
+			OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
+				// `GoobLink notify <title> [text]` (proposed): a notification on the phone, from a script.
+				if len(d.Args) >= 3 && d.Args[1] == "notify" {
+					if svc.core != nil {
+						svc.core.NotifyPhone("", d.Args[2], strings.Join(d.Args[3:], " "))
+					}
+					return
+				}
+				showMain(mainWindow)
+			},
 		},
 	})
 	settings.app = app
+	if notifyOnly {
+		// Reaching here means no copy was running (a running one would have taken the arguments and this one ended).
+		fmt.Fprintln(os.Stderr, "GoobLink isn't running")
+		os.Exit(1)
+	}
 
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:      "main",

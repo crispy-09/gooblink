@@ -11,7 +11,7 @@ export const defaults = {
   mirrorNotifs: true, notifSound: true, skipSilent: true, syncDismiss: true, hideContent: false,
   quietWhenPhoneDND: true, skipMacCopies: true, blocked: [], showCodes: true,
   callAlerts: true, pauseForCalls: true, clickOpensOnPhone: true, quietPhoneAtMac: false,
-  lowBatteryAlert: true, lowBatteryLevel: 15,
+  lowBatteryAlert: true, lowBatteryLevel: 15, notifyPhone: false,
   // media
   showPhoneMedia: true, sendMacMedia: true, phoneControlsMac: true, macMediaSource: '', handoff: true, sleepSnapshot: true,
   // clipboard

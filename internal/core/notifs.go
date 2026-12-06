@@ -307,3 +307,26 @@ func (c *Core) callMaybeOver() {
 		}
 	})
 }
+
+// ---- computer → phone (PROPOSED: see PROTOCOL.md, "Proposed") ----
+
+// NotifyPhone shows a notification on the phone from this computer (the `notify` command), when the switch
+// "notifyPhone" is on (off by default: the phone app doesn't take `mnotif` yet). id lets a later call replace or
+// remove it; "" makes a new one.
+func (c *Core) NotifyPhone(id, title, text string) bool {
+	if !c.cfg.Prefs.Bool("notifyPhone") || !c.ready() || strings.TrimSpace(title+text) == "" {
+		return false
+	}
+	if id == "" {
+		id = strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	c.send(proto.M("mnotif", "id", "computer."+id, "app", "GoobLink", "title", title, "text", text, "time", time.Now().UnixMilli()))
+	return true
+}
+
+// UnnotifyPhone removes a notification NotifyPhone showed.
+func (c *Core) UnnotifyPhone(id string) {
+	if c.cfg.Prefs.Bool("notifyPhone") {
+		c.send(proto.M("mnotif_rm", "id", "computer."+id))
+	}
+}

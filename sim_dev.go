@@ -44,6 +44,13 @@ func simulate(cfg *core.Config) bool {
 			"album", "Sample Album", "dur", 214000, "pos", 83000, "playing", true, "rate", 1.0, "art", "", "search", true, "queue", true,
 			"sessions", []any{map[string]any{"pkg": "dev.example.player", "app": "Player", "playing": true}}))
 		log.Print("simulated phone ready")
+		seen := 0
+		for range time.Tick(500 * time.Millisecond) {
+			if n := len(phone.Received("mnotif")); n != seen {
+				seen = n
+				log.Printf("the simulated phone has %d notification(s) from the computer", n)
+			}
+		}
 	}()
 	return true
 }

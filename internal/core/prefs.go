@@ -13,6 +13,7 @@ var Defaults = map[string]any{
 	"quietWhenPhoneDND": true, "skipMacCopies": true, "blocked": []string{}, "showCodes": true,
 	"callAlerts": true, "pauseForCalls": true, "clickOpensOnPhone": true, "quietPhoneAtMac": false,
 	"lowBatteryAlert": true, "lowBatteryLevel": 15,
+	"notifyPhone": false, // proposed protocol: off until the phone app takes it
 	// media
 	"showPhoneMedia": true, "sendMacMedia": true, "phoneControlsMac": true, "macMediaSource": "",
 	"handoff": true, "sleepSnapshot": true,

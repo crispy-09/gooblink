@@ -51,6 +51,11 @@
     {/if}
   </SettingsGroup>
 
+  <SettingsGroup title="To the phone"
+    footer="Lets scripts on this computer show a notification on the phone: GoobLink notify &lt;title&gt; [text]. The phone app shows them once it is updated for it; until then they are ignored.">
+    <Toggle key="notifyPhone" title="Allow notifications from this computer on the phone" />
+  </SettingsGroup>
+
   {#if view.apps?.length}
     <SettingsGroup title="Apps" footer="Apps switched off here don't send their notifications at all.">
       {#each view.apps as a (a.pkg)}
