@@ -14,7 +14,10 @@ const isPanel = location.hash === '#panel'
 const root = document.documentElement
 root.dataset.surface = isPanel ? 'panel' : 'window'
 // On macOS the main window's title bar is hidden and the traffic lights sit over the sidebar.
-if (System.IsMac() && !isPanel) root.dataset.titlebar = 'inset'
+// System.IsMac() can still be unset this early in a packaged build (the sidebar then slid under the traffic lights),
+// so the web view's own user agent decides too.
+const mac = System.IsMac() || /Macintosh/.test(navigator.userAgent)
+if (mac && !isPanel) root.dataset.titlebar = 'inset'
 
 // The suite theme (GoobKit's contracts/theme.md): light or dark and the colour, shared by every Goob app. The accent
 // is this app's own (GoobLink's is teal), for the "each app's own" choice and when no colour is found.
