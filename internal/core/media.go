@@ -632,9 +632,12 @@ func (c *Core) takeFromPhone(queue []QueueItem, exposed bool) {
 // phone's stop this computer starts (its player needs a moment before sound comes out, and a short overlap is
 // better than a gap).
 const (
-	swapLead    = 600 * time.Millisecond
+	swapLead    = 400 * time.Millisecond
 	swapOverlap = 150 * time.Millisecond
 )
+
+// playsearchQueue is how many songs up next go with a hand-over's song to the phone; the rest follow in `mqueue`.
+const playsearchQueue = 5
 
 // playHere opens the phone's song (and what was up next) on a source here, from where the phone would be now,
 // playing or paused. It returns the source's id ("" when it couldn't) and whether the song opened is the one the
@@ -701,10 +704,20 @@ func (c *Core) MoveToPhone() {
 	c.media.moving, c.media.movingUntil = m.Title, time.Now().Add(15*time.Second)
 	c.media.movingGen++
 	gen := c.media.movingGen
+	c.media.snapGen++ // no snapshot of the queue on the link while the song goes over
 	c.mu.Unlock()
+	// The link carries about 10 KB a second, so 100 songs would hold the song itself back for a second or more:
+	// the song goes with the first few, and the rest follows in `mqueue` (an older phone app ignores it).
+	head, rest := queue, []any(nil)
+	if len(queue) > playsearchQueue {
+		head, rest = queue[:playsearchQueue], queue[playsearchQueue:]
+	}
 	c.send(proto.M("mcmd", "cmd", "playsearch", "title", m.Title, "artist", m.Artist, "album", m.Album,
-		"pos", int64(m.Now()*1000), "playing", m.Playing, "pkg", pm.Pkg, "queue", queue))
-	c.cfg.Log(fmt.Sprintf("hand-over to the phone: %d songs up next sent along", len(queue)))
+		"pos", int64(m.Now()*1000), "playing", m.Playing, "pkg", pm.Pkg, "queue", head))
+	if len(rest) > 0 {
+		c.send(proto.M("mqueue", "queue", rest))
+	}
+	c.cfg.Log(fmt.Sprintf("hand-over to the phone: %d songs up next sent along (%d with the song, %d after it)", len(queue), len(head), len(rest)))
 	c.Say("Asking " + pm.App + " for " + m.Title + "…")
 	time.AfterFunc(15*time.Second, func() {
 		c.mu.Lock()

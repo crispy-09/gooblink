@@ -1,6 +1,6 @@
 # GoobLink protocol: additions
 
-The protocol is the legacy one: `the legacy GoobLink checkout/PROTOCOL.md` is the reference, and this app speaks it as it is (tested against its vectors and a simulated phone). This file holds what is added on top of it: one addition both halves of this folder implement (the computer's colours), and one that is only proposed. Each is sent by the computer and ignored by an older phone app (its message handler has no branch for an unknown type), so old and new apps still work together.
+The protocol is the legacy one: `the legacy GoobLink checkout/PROTOCOL.md` is the reference, and this app speaks it as it is (tested against its vectors and a simulated phone). This file holds what is added on top of it: two additions both halves of this folder implement (the computer's colours, the rest of the queue in a hand-over), and one that is only proposed. Each is sent by the computer and ignored by an older phone app (its message handler has no branch for an unknown type), so old and new apps still work together.
 
 ## The computer's colours on the phone
 
@@ -15,6 +15,18 @@ The protocol is the legacy one: `the legacy GoobLink checkout/PROTOCOL.md` is th
 - **No single seed.** With the colour source `app` ("Each app's own"), or `wallpaper`/`system` before a seed has been found, the computer sends `seed: ""` and the phone goes back to its own choice, just as each desktop app goes back to its own accent. With `external` (a palette from a tool such as matugen) it sends that palette's `seed`; the phone derives every colour from it, so roles the tool set differently from the seed's own (rare: matugen derives them from the same seed) differ on the phone.
 - **The switch on the computer** (Appearance › *Phone app uses these colours*, `phoneTheme`, on by default): off sends `seed: ""` at once and from then on.
 - **On the phone:** the last colour received is kept (with the pairing's other settings), so the app draws it before the link is up next time; `seed: ""`, anything that isn't `#rrggbb`, and forgetting the computer clear it. Appearance › *Match the computer's colours* (on by default) chooses between it and the phone's own colour choice; off, or with nothing received, the phone uses its own choice as before. The colours are made with the `android/goobkit` port of `paletteFromSeed` (tested equal to GoobKit's JavaScript), so phone and computer draw the same accent and tint for the same seed.
+
+## The rest of the queue in a hand-over to the phone
+
+**Status: built in both halves here** (desktop `internal/core/media.go` › `MoveToPhone`, phone `Media.kt` › `moreQueue`); tested against the simulated phone, in unit tests and **between the real devices** (GoobMusic and Symfonium). The legacy phone app ignores the message (and so gets only the first songs up next); the legacy Mac app never sends it.
+
+| Message | From | |
+| --- | --- | --- |
+| `mqueue {queue: [{t, a, al}]}` | computer | The songs up next after those in the `playsearch` just sent, in order, in the same shape as its `queue`. |
+
+- **Why:** the link carries about 10 KB a second, so a `playsearch` with 100 songs up next reached the phone a second or more after one with a few; the song is what has to start.
+- **When:** right after `mcmd {cmd: "playsearch"}`, only when there are more than 5 songs up next: `playsearch` carries the first 5, `mqueue` the rest (up to 100 in all). Nothing else is sent in between.
+- **On the phone:** the songs join the hand-over wherever it has got to: waiting for the song to start, they wait with the first ones; once Symfonium plays it, they are added to its queue after those already on their way (one request every 160 ms); with a player fed song by song, they go to the end of that list. With no hand-over going on they are dropped.
 
 ## Proposed: the computer's notifications on the phone
 

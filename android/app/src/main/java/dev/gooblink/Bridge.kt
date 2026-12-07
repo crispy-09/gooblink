@@ -436,6 +436,8 @@ object Bridge : BleLink.Callback {
             }
             "handoff_req" -> handoff("mac", asked = true)
             // The signal is getting weak: the Mac keeps this for carrying on there once the phone has gone.
+            // The rest of the computer's queue for a hand-over, after the song (PROTOCOL.md).
+            "mqueue" -> PhoneMedia.moreQueue(m)
             "queue_req" -> PhoneMedia.upcoming().let { q -> send(msg("queue").put("queue", q ?: org.json.JSONArray()).put("exposed", q != null)) }
             "link" -> Links.show(m.optString("url"))
             "file_offer" -> Transfers.receive(m)

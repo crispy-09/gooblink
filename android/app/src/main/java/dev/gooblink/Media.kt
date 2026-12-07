@@ -17,6 +17,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
 import android.view.KeyEvent
 import org.json.JSONArray
 import org.json.JSONObject
@@ -187,7 +188,7 @@ object PhoneMedia {
         val key = listOf(c.packageName, title, artist, album, dur, playing, artHash, (vol * 100).toInt(), sessions, chosen).joinToString("|")
         // A song asked for by the Mac has started: go to where the Mac was.
         pendingSeek?.let { (want, pos, until) ->
-            if (now > until) { pendingSeek = null; pendingQueue = emptyList() }
+            if (now > until) { Log.i("GoobLink", "playsearch: gave up waiting, ${pendingQueue.size} dropped"); pendingSeek = null; pendingQueue = emptyList() }
             else if (same(title, want)) {
                 // It is loading or playing: no need to ask a second way.
                 Bridge.h.removeCallbacks(searchInstead)
@@ -240,12 +241,15 @@ object PhoneMedia {
             pendingMoving = m.optBoolean("playing", true)
             Bridge.h.removeCallbacks(searchInstead)
             Bridge.h.removeCallbacksAndMessages(QUEUE_TOKEN)
+            symQueuing = false; symNextAt = 0L
             stopFeeding()
             val q = m.optJSONArray("queue")
             pendingQueue = (0 until (q?.length() ?: 0)).mapNotNull { q?.optJSONObject(it) }
+            Log.i("GoobLink", "playsearch: ${pendingQueue.size} songs up next, to ${if (target.packageName == SYMFONIUM) "symfonium" else "other"}")
             val bySearch = Runnable {
                 search(target, title, artist, album)
             }
+            given = mutableListOf(JSONObject().put("t", title).put("a", artist).put("al", album)); givenAt = 0
             if (target.packageName == SYMFONIUM) {
                 // Symfonium takes requests from other apps, one song each: this one now, the Mac's queue once it plays.
                 symfonium(title, artist, album, append = false)
@@ -290,6 +294,16 @@ object PhoneMedia {
     private var pendingQueue: List<JSONObject> = emptyList()
     private var searchInstead = Runnable { }
     private val QUEUE_TOKEN = Any()
+    /** Songs are being added to Symfonium for the last hand-over, the next one no earlier than symNextAt (uptime). */
+    private var symQueuing = false
+    private var symNextAt = 0L
+    /**
+     * What the last hand-over asked the player for: the song, then the songs up next added after it. Symfonium
+     * shows other apps its queue only as of its last song change, so songs added since are missing from what it
+     * shows; this fills them in.
+     */
+    private var given: MutableList<JSONObject> = mutableListOf()
+    private var givenAt = 0
 
     /** Symfonium's documented broadcast API (docs.symfonium.app, "Symfonium API"): start a song, or add one to the end of its queue. */
     private fun symfonium(title: String, artist: String, album: String, append: Boolean) {
@@ -306,9 +320,38 @@ object PhoneMedia {
     private fun queueInSymfonium() {
         val q = pendingQueue
         pendingQueue = emptyList()
+        symQueuing = true
+        addToSymfonium(q)
+    }
+
+    /** Adds songs to the end of Symfonium's queue, one every 160 ms after those already on their way. */
+    private fun addToSymfonium(q: List<JSONObject>) {
+        if (q.isEmpty()) return
+        val now = SystemClock.uptimeMillis()
+        var at = maxOf(now + 400, symNextAt)
         q.forEachIndexed { n, e ->
-            Bridge.h.postAtTime({ symfonium(e.optString("t"), e.optString("a"), e.optString("al"), append = true) },
-                QUEUE_TOKEN, SystemClock.uptimeMillis() + 400 + n * 160L)
+            Bridge.h.postAtTime({
+                symfonium(e.optString("t"), e.optString("a"), e.optString("al"), append = true)
+                if (n == q.size - 1) Log.i("GoobLink", "symfonium: ${q.size} songs added")
+            }, QUEUE_TOKEN, at)
+            at += 160L
+        }
+        symNextAt = at
+        given.addAll(q)
+    }
+
+    /**
+     * The rest of the computer's queue, sent after the song so as not to hold it back (`mqueue`): added in line,
+     * wherever the hand-over has got to.
+     */
+    fun moreQueue(m: JSONObject) {
+        val q = m.optJSONArray("queue") ?: return
+        val more = (0 until q.length()).mapNotNull { q.optJSONObject(it) }
+        Log.i("GoobLink", "mqueue: ${more.size} more songs up next")
+        when {
+            pendingSeek != null -> pendingQueue = pendingQueue + more
+            symQueuing && current?.packageName == SYMFONIUM -> addToSymfonium(more)
+            fedPkg.isNotEmpty() -> { fed.addAll(more); note() }
         }
     }
 
@@ -531,22 +574,64 @@ object PhoneMedia {
         if (c.packageName == fedPkg && fed.isNotEmpty()) return JSONArray().also { out ->
             fed.forEach { out.put(JSONObject().put("t", it.optString("t")).put("a", it.optString("a"))) }
         }
+        val title = c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+        val shown = shownQueue(c, title)
+        val ours = if (c.packageName == SYMFONIUM) givenAfter(title) else null
+        val pick = pickQueue(shown?.map { it.first }, ours?.map { it.optString("t") }, ::same)
+        Log.i("GoobLink", "queue: player shows ${shown?.size ?: -1} after the playing one, this app gave ${ours?.size ?: -1}, " +
+            "sending ${if (pick == QueuePick.GIVEN) "what it gave" else "what the player shows"}")
+        return when (pick) {
+            QueuePick.GIVEN -> JSONArray().also { out -> ours!!.forEach { out.put(JSONObject().put("t", it.optString("t")).put("a", it.optString("a"))) } }
+            QueuePick.SHOWN -> JSONArray().also { out -> shown!!.forEach { out.put(JSONObject().put("t", it.first).put("a", it.second)) } }
+            QueuePick.NONE -> null
+        }
+    }
+
+    /**
+     * The songs after the playing one in the queue the player shows other apps, as (title, subtitle); null when
+     * it shows none, empty when there is no telling which entry plays.
+     */
+    private fun shownQueue(c: MediaController, title: String): List<Pair<String, String>>? {
         val q = c.queue?.takeIf { it.isNotEmpty() } ?: return null
         val active = c.playbackState?.activeQueueItemId ?: -1
-        val title = c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         var at = q.indexOfFirst { it.queueId == active }
         if (at < 0) at = q.indexOfFirst { same(it.description.title?.toString().orEmpty(), title) }
-        val out = JSONArray()
-        if (at < 0) return out          // no telling which of them is playing
+        if (at < 0) return emptyList()   // no telling which of them is playing
+        val out = mutableListOf<Pair<String, String>>()
         // A song twice in a row is a player having matched one name to two entries of its library (Symfonium does).
         var last = ""
         q.drop(at + 1).take(100).forEach {
             val t = it.description.title?.toString().orEmpty()
             val a = it.description.subtitle?.toString().orEmpty()
-            if (t.isNotEmpty() && "$t|$a" != last) out.put(JSONObject().put("t", t).put("a", a))
+            if (t.isNotEmpty() && "$t|$a" != last) out.add(t to a)
             last = "$t|$a"
         }
         return out
+    }
+
+    /** What the last hand-over gave the player after the song now playing; null when that song isn't one of them. */
+    private fun givenAfter(title: String): List<JSONObject>? {
+        // From where the player was last seen in the list, so a song that comes twice is found at its later place.
+        var k = given.withIndex().indexOfFirst { (i, e) -> i >= givenAt && same(e.optString("t"), title) }
+        if (k < 0) k = given.indexOfFirst { same(it.optString("t"), title) }
+        if (k < 0) { given = mutableListOf(); givenAt = 0; return null }    // the player has moved on to something else
+        givenAt = k
+        return given.drop(k + 1).take(100)
+    }
+
+    /**
+     * Which queue to send: what the player shows, unless what this app gave it is longer and agrees with it (the
+     * player shows a queue that is out of date, or only part of it). Pure, for the unit test.
+     */
+    enum class QueuePick { SHOWN, GIVEN, NONE }
+
+    fun pickQueue(shown: List<String>?, given: List<String>?, same: (String, String) -> Boolean): QueuePick {
+        if (given.isNullOrEmpty() || (shown != null && shown.size >= given.size)) return if (shown == null) QueuePick.NONE else QueuePick.SHOWN
+        if (shown.isNullOrEmpty()) return QueuePick.GIVEN
+        // The player may have left out songs it couldn't find: most of what it shows must be among what was given.
+        val window = given.take(shown.size + 10)
+        val agree = shown.count { s -> window.any { same(it, s) } }
+        return if (agree * 10 >= shown.size * 7) QueuePick.GIVEN else QueuePick.SHOWN
     }
 
     /**

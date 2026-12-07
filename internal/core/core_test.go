@@ -174,8 +174,9 @@ type media struct {
 	cmds    []string
 	played  [][]core.QueueItem
 	start   int
-	pos     float64
-	changes chan struct{}
+	pos      float64
+	upcoming int // songs up next (0: one, "Song B")
+	changes  chan struct{}
 }
 
 func newMedia() *media {
@@ -203,6 +204,15 @@ func (m *media) Command(_, cmd string, v float64) error {
 }
 func (m *media) Artwork(string, string) ([]byte, error) { return []byte("jpeg"), nil }
 func (m *media) Upcoming(string) []core.QueueItem {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.upcoming > 0 {
+		out := make([]core.QueueItem, m.upcoming)
+		for i := range out {
+			out[i] = core.QueueItem{Title: fmt.Sprintf("Song %d", i+2)}
+		}
+		return out
+	}
 	return []core.QueueItem{{Title: "Song B", Artist: "Artist B"}}
 }
 func (m *media) PlayItems(_ string, items []core.QueueItem, start int, pos float64, _ bool) error {
@@ -547,11 +557,37 @@ func TestPhoneMusicAndHandOver(t *testing.T) {
 	if ps.Str("title") != "Song A" || len(ps.List("queue")) != 1 || ps.Str("pkg") != "dev.example.player" {
 		t.Fatalf("%v", ps)
 	}
+	if len(r.sent("mqueue")) != 0 {
+		t.Fatal("mqueue sent for a short queue")
+	}
 	// Once the phone plays it, the computer pauses.
 	m := phoneSong(true)
 	m["title"] = "Song A"
 	r.phone.SetMedia(m)
 	r.wait(t, "computer paused", func() bool { return slices.Contains(r.media.commands(), "pause 0") })
+}
+
+// A long queue goes to the phone in two parts: the song with the first few, then the rest (up to 100) in mqueue,
+// so the song isn't held back by the link while the whole list goes over.
+func TestLongQueueToPhone(t *testing.T) {
+	r := newRig(t, nil)
+	r.media.mu.Lock()
+	r.media.upcoming = 150
+	r.media.mu.Unlock()
+	r.phone.SetMedia(phoneSong(false))
+	r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
+	r.c.MoveToPhone()
+	r.wait(t, "mqueue", func() bool { return len(r.sent("mqueue")) == 1 })
+	var ps proto.Msg
+	for _, c := range r.phone.Rec().MediaCmds {
+		if c.Str("cmd") == "playsearch" {
+			ps = c
+		}
+	}
+	rest := r.sent("mqueue")[0].List("queue")
+	if ps == nil || len(ps.List("queue")) != 5 || len(rest) != 95 || ps.List("queue")[0].Str("t") != "Song 2" || rest[0].Str("t") != "Song 7" {
+		t.Fatalf("playsearch %v, mqueue %d", ps, len(rest))
+	}
 }
 
 func TestPhoneButtonHandsOver(t *testing.T) {
