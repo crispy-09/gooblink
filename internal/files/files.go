@@ -57,7 +57,22 @@ type Config struct {
 	OnDone         func(Result)
 	// Wait is how long an offer may go unanswered (3 minutes) and a sent file unconfirmed (45 s).
 	OfferTimeout, ConfirmTimeout time.Duration
+	// MaxFile is the largest file taken from the phone (DefaultMaxFile); MaxIncoming the most taken at once, all
+	// files under way together (DefaultMaxIncoming). Reserve is the free space always left on the disk the files
+	// go to (DefaultReserve). FreeSpace says how much a folder's disk has free (default: the system's; -1 unknown).
+	MaxFile, MaxIncoming, Reserve int64
+	FreeSpace                     func(dir string) int64
 }
+
+// Limits on what the phone may send (Config.MaxFile, MaxIncoming, Reserve).
+const (
+	DefaultMaxFile     = 16 << 30 // 16 GiB in one file
+	DefaultMaxIncoming = 32 << 30 // 32 GiB under way at once
+	DefaultReserve     = 2 << 30  // 2 GiB always left free
+)
+
+// spaceCheckEvery: while a file arrives, the free space is looked at again after this much.
+var spaceCheckEvery int64 = 64 << 20
 
 // Progress is one file crossing.
 type Progress struct {
@@ -132,6 +147,18 @@ func New(cfg Config) *Transfers {
 	}
 	if cfg.OnDone == nil {
 		cfg.OnDone = func(Result) {}
+	}
+	if cfg.MaxFile == 0 {
+		cfg.MaxFile = DefaultMaxFile
+	}
+	if cfg.MaxIncoming == 0 {
+		cfg.MaxIncoming = DefaultMaxIncoming
+	}
+	if cfg.Reserve == 0 {
+		cfg.Reserve = DefaultReserve
+	}
+	if cfg.FreeSpace == nil {
+		cfg.FreeSpace = freeSpace
 	}
 	if cfg.MarkDownloaded == nil {
 		cfg.MarkDownloaded = func(string) {}
@@ -291,9 +318,65 @@ func (t *Transfers) Incoming(m proto.Msg) {
 	if _, dup := t.jobs[id]; dup {
 		return
 	}
-	j := &job{id: id, key: proto.Random(32), name: name, size: m.Int("size", 0), clip: clip, photo: photo}
+	size := m.Int("size", 0)
+	if why := t.tooBig(size, clip, photo != ""); why != "" {
+		t.cfg.Send(proto.M("file_refused", "id", id, "why", why))
+		// Said here too, outside the lock (OnDone may ask whether transfers are busy).
+		go t.cfg.OnDone(Result{ID: id, Name: name, Note: name + " wasn't taken: " + why, Clip: clip, Photo: photo})
+		return
+	}
+	j := &job{id: id, key: proto.Random(32), name: name, size: size, clip: clip, photo: photo}
 	t.jobs[id] = j
 	t.offer(j, false)
+}
+
+// tooBig says why a file of this announced size (-1 or 0: not said) can't be taken now, or "". Called with t.mu held.
+func (t *Transfers) tooBig(size int64, clip, photo bool) string {
+	if size > t.cfg.MaxFile {
+		return fmt.Sprintf("too big (%s; this computer takes files up to %s)", Bytes(size), Bytes(t.cfg.MaxFile))
+	}
+	var under int64 // what is already on its way here
+	for _, j := range t.jobs {
+		if j.send == "" && j.size > 0 {
+			under += j.size
+		}
+	}
+	if size > 0 && under+size > t.cfg.MaxIncoming {
+		return fmt.Sprintf("too much at once (%s already on its way; at most %s together)", Bytes(under), Bytes(t.cfg.MaxIncoming))
+	}
+	dir := t.cfg.Downloads
+	if clip || photo {
+		dir = t.cfg.Temp
+	}
+	if free := t.cfg.FreeSpace(existing(dir)); free >= 0 && under+max(size, 0) > free-t.cfg.Reserve {
+		return "not enough free space on this computer"
+	}
+	return ""
+}
+
+// existing is dir or the nearest folder above it that exists (the free space of a folder not made yet).
+func existing(dir string) string {
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(d); err == nil || filepath.Dir(d) == d {
+			return d
+		}
+	}
+}
+
+// Bytes is a size for people: "512 KB", "3.2 MB", "16 GB".
+func Bytes(n int64) string {
+	one := func(f float64, unit string) string {
+		return strings.TrimSuffix(strconv.FormatFloat(f, 'f', 1, 64), ".0") + " " + unit
+	}
+	switch {
+	case n >= 1<<30:
+		return one(float64(n)/(1<<30), "GB")
+	case n >= 1<<20:
+		return one(float64(n)/(1<<20), "MB")
+	case n >= 1<<10:
+		return strconv.FormatInt(n>>10, 10) + " KB"
+	}
+	return strconv.FormatInt(n, 10) + " bytes"
 }
 
 func (t *Transfers) offer(j *job, direct bool) {
@@ -664,8 +747,9 @@ func (t *Transfers) servePut(w wire, j *job, s *proto.Sealer) {
 	}
 	m := t.meter(j, false)
 	defer m.end()
-	var total int64
+	var total, checked int64
 	ended := false
+	tooBig := ""
 	for {
 		var hdr [4]byte
 		w.touch()
@@ -688,16 +772,31 @@ func (t *Transfers) servePut(w wire, j *job, s *proto.Sealer) {
 			ended = true
 			break
 		}
+		total += int64(len(plain))
+		// A phone that sends more than it said, or more than the disk can spare, is stopped.
+		if total > t.cfg.MaxFile {
+			tooBig = fmt.Sprintf("%s was stopped: bigger than the %s this computer takes", j.name, Bytes(t.cfg.MaxFile))
+			break
+		}
+		if total-checked >= spaceCheckEvery {
+			checked = total
+			if free := t.cfg.FreeSpace(dir); free >= 0 && free-int64(len(plain)) < t.cfg.Reserve {
+				tooBig = j.name + " was stopped: not enough free space on this computer"
+				break
+			}
+		}
 		if _, err := out.Write(plain); err != nil {
 			break
 		}
-		total += int64(len(plain))
 		m.at(total)
 	}
 	cerr := out.Close()
 	if !ended || cerr != nil {
 		os.Remove(part)
-		t.finish(j.id, false, j.name+" didn't arrive whole", "", "")
+		if tooBig == "" {
+			tooBig = j.name + " didn't arrive whole"
+		}
+		t.finish(j.id, false, tooBig, "", "")
 		return
 	}
 	w.w.Write([]byte{1})

@@ -35,14 +35,15 @@ type rig struct {
 	route string
 	recv  bool
 	addrs []string
+	free  int64 // what the disk has free (-1 unknown)
 	mu    sync.Mutex
 	sent  []proto.Msg
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T, limits ...func(*files.Config)) *rig {
 	key := proto.Random(32)
 	r := &rig{phone: phonesim.New(phonesim.Options{Silence: 5 * time.Second}), dl: t.TempDir(), done: make(chan files.Result, 8),
-		route: files.RouteAuto, recv: true, addrs: []string{"127.0.0.1"}}
+		route: files.RouteAuto, recv: true, addrs: []string{"127.0.0.1"}, free: -1}
 	r.phone.SetKey(key)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -60,7 +61,7 @@ func newRig(t *testing.T) *rig {
 				r.tr.Unreachable(m)
 			}
 		}})
-	r.tr = files.New(files.Config{
+	cfg := files.Config{
 		Send:        func(m proto.Msg) { r.mu.Lock(); r.sent = append(r.sent, m); r.mu.Unlock(); r.l.Send(m) },
 		OpenChannel: r.l.OpenChannel,
 		Route:       func() string { r.mu.Lock(); defer r.mu.Unlock(); return r.route },
@@ -68,7 +69,12 @@ func newRig(t *testing.T) *rig {
 		Downloads:   r.dl, Temp: t.TempDir(),
 		Addresses: func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.addrs },
 		OnDone:    func(res files.Result) { r.done <- res },
-	})
+		FreeSpace: func(string) int64 { r.mu.Lock(); defer r.mu.Unlock(); return r.free },
+	}
+	for _, f := range limits {
+		f(&cfg)
+	}
+	r.tr = files.New(cfg)
 	t.Cleanup(r.tr.Close)
 	r.l.Run(ctx)
 	deadline := time.Now().Add(5 * time.Second)
@@ -342,5 +348,95 @@ func TestListenerOnlyForATransfer(t *testing.T) {
 	r.mu.Unlock()
 	if offer.Int("port", 0) != 0 || len(offer.Strings("ips")) != 0 {
 		t.Fatalf("Bluetooth-only offer listened: %v", offer)
+	}
+}
+
+// A file bigger than the limit, as announced or as it arrives, is refused and nothing of it stays on disk; too
+// much at once and too little free space are refused before anything crosses.
+func TestSizeLimits(t *testing.T) {
+	small := func(c *files.Config) { c.MaxFile, c.MaxIncoming, c.Reserve = 100_000, 150_000, 1000 }
+	noFiles := func(t *testing.T, dir string) {
+		t.Helper()
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Fatalf("left %d files", len(entries))
+		}
+	}
+
+	t.Run("announced too big", func(t *testing.T) {
+		r := newRig(t, small)
+		r.phone.ShareFile("big.bin", proto.Random(100_001), "")
+		pr := r.phoneResult(t)
+		if pr.OK || !strings.Contains(pr.Err, "too big") {
+			t.Fatalf("%+v", pr)
+		}
+		if res := r.result(t); res.OK || !strings.Contains(res.Note, "too big") {
+			t.Fatalf("%+v", res)
+		}
+		noFiles(t, r.dl)
+	})
+
+	t.Run("bigger than announced", func(t *testing.T) {
+		r := newRig(t, small)
+		r.phone.ShareFileSaying("liar.bin", proto.Random(300_000), "", 1000)
+		res := r.result(t)
+		if res.OK || !strings.Contains(res.Note, "stopped") {
+			t.Fatalf("%+v", res)
+		}
+		noFiles(t, r.dl)
+	})
+
+	t.Run("size not said", func(t *testing.T) {
+		r := newRig(t, small)
+		data := proto.Random(50_000)
+		r.phone.ShareFileSaying("unsaid.bin", data, "", -1)
+		res := r.result(t)
+		got, _ := os.ReadFile(res.Path)
+		if !res.OK || !bytes.Equal(got, data) {
+			t.Fatalf("%+v", res)
+		}
+	})
+
+	t.Run("too much at once", func(t *testing.T) {
+		r := newRig(t, small)
+		r.phone.Freeze() // the first stays on its way
+		r.tr.Incoming(proto.M("file_req", "id", "11111111-2222-3333-4444-555555555555", "name", "a.bin", "size", 90_000))
+		r.tr.Incoming(proto.M("file_req", "id", "11111111-2222-3333-4444-555555555556", "name", "b.bin", "size", 90_000))
+		res := r.result(t)
+		if res.OK || res.Name != "b.bin" || !strings.Contains(res.Note, "too much at once") {
+			t.Fatalf("%+v", res)
+		}
+	})
+
+	t.Run("disk nearly full", func(t *testing.T) {
+		r := newRig(t, small)
+		r.free = 50_000
+		r.phone.ShareFile("fits-limit.bin", proto.Random(49_500), "")
+		pr := r.phoneResult(t)
+		if pr.OK || !strings.Contains(pr.Err, "free space") {
+			t.Fatalf("%+v", pr)
+		}
+		r.result(t)
+		noFiles(t, r.dl)
+	})
+
+	t.Run("disk fills while it arrives", func(t *testing.T) {
+		old := *files.SpaceCheckEvery
+		*files.SpaceCheckEvery = 10_000
+		defer func() { *files.SpaceCheckEvery = old }()
+		r := newRig(t, small)
+		r.free = 1500 // enough for the offer of a file whose size wasn't said, not for its pieces
+		r.phone.ShareFileSaying("unsaid.bin", proto.Random(80_000), "", -1)
+		res := r.result(t)
+		if res.OK || !strings.Contains(res.Note, "free space") {
+			t.Fatalf("%+v", res)
+		}
+		noFiles(t, r.dl)
+	})
+
+	if got := files.Bytes(16 << 30); got != "16 GB" {
+		t.Errorf("Bytes: %q", got)
+	}
+	if got := files.Bytes(3_300_000); got != "3.1 MB" {
+		t.Errorf("Bytes: %q", got)
 	}
 }

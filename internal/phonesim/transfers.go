@@ -36,11 +36,17 @@ type outgoing struct {
 // ShareFile shares a file from the phone to the computer ("Send File to Mac"); tag is "" for a file, "clip" for
 // a copied picture, or the id of a photo the computer asked for. It returns the transfer's id.
 func (p *Phone) ShareFile(name string, data []byte, tag string) string {
+	return p.ShareFileSaying(name, data, tag, int64(len(data)))
+}
+
+// ShareFileSaying shares a file but announces size for it (-1: unknown), as an app that misreports a file's size
+// (or a phone that lies) would.
+func (p *Phone) ShareFileSaying(name string, data []byte, tag string, size int64) string {
 	id := strings.ToUpper(fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", proto.Random(4), proto.Random(2), proto.Random(2), proto.Random(2), proto.Random(6)))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.outgoing[id] = &outgoing{name: name, data: data, tag: tag}
-	m := proto.M("file_req", "id", id, "name", name, "size", len(data), "mime", "application/octet-stream")
+	m := proto.M("file_req", "id", id, "name", name, "size", size, "mime", "application/octet-stream")
 	if tag != "" {
 		m["tag"] = tag
 	}
