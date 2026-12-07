@@ -27,7 +27,7 @@
       <Switch checked={settings.tray} onchange={(on) => setSetting('tray', on)} />
     </SettingsRow>
     {#if mac}
-      <SettingsRow title="Phone's battery in the icon" description="The phone in the icon fills with its battery level, with the percentage beside it and a bolt inside while it charges; struck through while the phone is away.">
+      <SettingsRow title="Phone's battery in the icon" description="The phone in the icon fills with its battery level, with a bolt inside while it charges; struck through while the phone is away.">
         <Switch checked={settings.trayBattery} disabled={!settings.tray} onchange={(on) => setSetting('trayBattery', on)} />
       </SettingsRow>
     {/if}
