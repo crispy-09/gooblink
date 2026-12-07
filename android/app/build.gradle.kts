@@ -1,6 +1,29 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// An optional release key, never committed: `android/keystore.properties` (storeFile, storePassword, keyAlias,
+// keyPassword; storeFile relative to `android/`) or the environment (GOOBLINK_KEYSTORE, GOOBLINK_KEYSTORE_PASSWORD,
+// GOOBLINK_KEY_ALIAS, GOOBLINK_KEY_PASSWORD). Without one the release build is signed with this machine's debug key.
+val releaseKey: Map<String, String>? = run {
+    val file = rootProject.file("keystore.properties")
+    val p = Properties()
+    if (file.isFile) file.inputStream().use { p.load(it) }
+    fun pick(prop: String, env: String) = p.getProperty(prop)?.takeIf { it.isNotBlank() } ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+    val m = mapOf(
+        "storeFile" to pick("storeFile", "GOOBLINK_KEYSTORE"),
+        "storePassword" to pick("storePassword", "GOOBLINK_KEYSTORE_PASSWORD"),
+        "keyAlias" to pick("keyAlias", "GOOBLINK_KEY_ALIAS"),
+        "keyPassword" to pick("keyPassword", "GOOBLINK_KEY_PASSWORD"),
+    )
+    when {
+        m.values.all { it == null } -> null
+        m.values.any { it == null } -> throw GradleException("Release signing: set all of storeFile, storePassword, keyAlias and keyPassword (keystore.properties or GOOBLINK_KEYSTORE…), or none")
+        else -> m.mapValues { it.value!! }
+    }
 }
 
 android {
@@ -16,14 +39,22 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
+    signingConfigs {
+        if (releaseKey != null) create("release") {
+            storeFile = rootProject.file(releaseKey.getValue("storeFile"))
+            storePassword = releaseKey.getValue("storePassword")
+            keyAlias = releaseKey.getValue("keyAlias")
+            keyPassword = releaseKey.getValue("keyPassword")
+        }
+    }
     buildTypes {
         // The build to install for daily use. Not debuggable, so adb can't read the app's private files (the
-        // pairing among them) the way it can a debug build's. Signed with this machine's debug key on purpose:
-        // the same key as the debug build, so one installs over the other and keeps pairing and permissions.
+        // pairing among them) the way it can a debug build's. Signed with the release key above when one is
+        // given; otherwise with this machine's debug key, which is only for your own phone (android/README.md).
         release {
             isDebuggable = false
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseKey != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
     buildFeatures { compose = true }
