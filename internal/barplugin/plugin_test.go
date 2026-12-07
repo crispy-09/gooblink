@@ -288,6 +288,23 @@ func TestHandoffPrompt(t *testing.T) {
 	h.find("release", nil)
 }
 
+// The offer after this computer wakes, with the phone here and playing: the same banner, and "Play Here" asks for
+// the live hand-over (bar.takeHere), not what was left behind.
+func TestHandoffPromptAfterWake(t *testing.T) {
+	h, l, _ := start(t, nil, nil)
+	l.send(Msg{"type": "handoff", "title": "Sample Song", "artist": "Sample Artist", "live": true})
+	r := items(h.find("render", nil))
+	if r["take"]["title"] != "Play Here" || r["notnow"] == nil {
+		t.Fatal(r)
+	}
+	h.send(Msg{"type": "press", "item": "take"})
+	l.find("bar.takeHere", nil)
+	h.find("release", nil)
+	if l.count("bar.takeLeft") != 0 {
+		t.Fatal("asked for what was left behind")
+	}
+}
+
 // The user's settings in GoobBar are kept to; a bar taken by another plugin turns a banner into a toast.
 func TestSettingsAndBusyBar(t *testing.T) {
 	busy := true

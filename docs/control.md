@@ -18,7 +18,7 @@ How a second launch of GoobLink (the command line) and GoobLink's GoobBar plugin
 | `photo` | `path` of the JPEG | waits up to 2 minutes for the person to take it on the phone |
 | `dial {number}` | `said` | `denied` unless *Let other apps start a call* is on |
 | `subscribe {topics: ["bar"]}` | `touchBar` (the switch) | then the bar events below |
-| `bar.open`, `bar.dismiss`, `bar.copyCode` `{key}`; `bar.act {key, i}`; `bar.reply {key, text}`; `bar.takeLeft`; `bar.notNow` | `ok` | a reply that couldn't go is `notFound` ("kept as a draft") |
+| `bar.open`, `bar.dismiss`, `bar.copyCode` `{key}`; `bar.act {key, i}`; `bar.reply {key, text}`; `bar.takeLeft`; `bar.takeHere`; `bar.notNow` | `ok` | a reply that couldn't go is `notFound` ("kept as a draft") |
 
 ## Bar events (topic `bar`)
 
@@ -27,4 +27,4 @@ Sent only while the Touch Bar switch (General) is on and someone subscribes.
 - `notif {notif: {key, pkg, app, title, text, hidden, call, canReply, actions: [{i, title}], hasCode, code}, icon}`: a banner as it is shown on this computer. With *Hide content* on, `title`, `text` and `code` are empty and `hidden` is true; `icon` is the app's PNG in base64 (at most 256 KB).
 - `notifGone {key}`: taken down on the phone.
 - `transfer {id, name, sending, fraction, secondsLeft, done}` at each whole percent; `transfer {gone}` when none.
-- `handoff {title, artist, app}`: what the phone was playing when it went out of reach, offered for a day; `handoff {gone}`.
+- `handoff {title, artist, app}`: what the phone was playing when it went out of reach (a song it had paused isn't offered), offered for a day; answered with `bar.takeLeft`. `handoff {title, artist, app, live: true}`: what the phone plays, offered once after this computer wakes; answered with `bar.takeHere` (the live hand-over; `bar.takeLeft` while only this offer stands does the same, for a plugin from before `live`). `bar.notNow` withdraws the offer after waking. `handoff {gone}` takes either down.

@@ -13,7 +13,7 @@ export const defaults = {
   callAlerts: true, pauseForCalls: true, clickOpensOnPhone: true, quietPhoneAtMac: false,
   lowBatteryAlert: true, lowBatteryLevel: 15, notifyPhone: false,
   // media
-  showPhoneMedia: true, sendMacMedia: true, phoneControlsMac: true, macMediaSource: '', handoff: true, offerLeftBehind: true, sleepSnapshot: true,
+  showPhoneMedia: true, sendMacMedia: true, phoneControlsMac: true, macMediaSource: '', handoff: true, offerLeftBehind: true, offerOnWake: true, sleepSnapshot: true,
   // clipboard
   clipToPhone: true, clipFromPhone: true, clipImages: true,
   // presence

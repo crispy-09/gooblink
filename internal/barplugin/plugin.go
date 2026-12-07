@@ -48,6 +48,7 @@ type banner struct {
 	reply   bool
 	actions []action
 	code    string // the code shown on its button ("" with hidden content)
+	live    bool   // a hand-over offer made while the phone is here: "Play Here" moves the music live
 	gen     int
 }
 
@@ -249,7 +250,7 @@ func (p *Plugin) fromLink(m Msg) {
 		if a := str(m, "artist"); a != "" {
 			what += " · " + a
 		}
-		p.show(&banner{kind: "handoff", title: "Carry on here?", text: what}, "")
+		p.show(&banner{kind: "handoff", title: "Carry on here?", text: what, live: boolean(m, "live")}, "")
 	}
 }
 
@@ -509,7 +510,11 @@ func (p *Plugin) fromBar(m Msg) {
 			p.tell(Msg{"type": "bar.copyCode", "key": b.key}, "Copied")
 			p.release()
 		case item == "take":
-			p.tell(Msg{"type": "bar.takeLeft"}, "")
+			if b.live {
+				p.tell(Msg{"type": "bar.takeHere"}, "")
+			} else {
+				p.tell(Msg{"type": "bar.takeLeft"}, "")
+			}
 			p.release()
 		case item == "notnow":
 			p.tell(Msg{"type": "bar.notNow"}, "")

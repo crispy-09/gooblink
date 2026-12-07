@@ -45,6 +45,7 @@ func (c *Core) startPresence() {
 		byUs := time.Since(c.presence.lockedByUs) < 5*time.Second
 		c.mu.Unlock()
 		c.updateQuiet()
+		c.changed() // unlocked: the offer after waking may be made now
 		// Locked by the person at the computer (not by this app): the phone too.
 		if locked && !byUs && c.cfg.Prefs.Bool("lockPhoneWithMac") && c.ready() {
 			c.send(proto.M("lock"))
@@ -54,12 +55,14 @@ func (c *Core) startPresence() {
 		c.presence.asleep = true
 		c.presence.goneGen++ // no lock timer runs across a sleep
 		c.mu.Unlock()
+		c.computerSleeps()
 		c.sendSnapshot(true)
 	}, func() {
 		c.mu.Lock()
 		c.presence.asleep, c.presence.wokeAt = false, time.Now()
 		c.presence.goneAt = time.Time{}
 		c.mu.Unlock()
+		c.computerWoke()
 		// After sleep the radio's connection is usually dead without saying so.
 		c.link.Reset()
 		// Not back once the grace is over: from then on it counts as the phone being away.

@@ -16,7 +16,7 @@ var Defaults = map[string]any{
 	"notifyPhone": false, // proposed protocol: off until the phone app takes it
 	// media
 	"showPhoneMedia": true, "sendMacMedia": true, "phoneControlsMac": true, "macMediaSource": "",
-	"handoff": true, "offerLeftBehind": true, "sleepSnapshot": true,
+	"handoff": true, "offerLeftBehind": true, "offerOnWake": true, "sleepSnapshot": true,
 	// clipboard
 	"clipToPhone": true, "clipFromPhone": true, "clipImages": true,
 	// presence

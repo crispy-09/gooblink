@@ -151,6 +151,12 @@ func (s *screen) userLocks() {
 	s.mu.Unlock()
 	f(true)
 }
+func (s *screen) unlock() {
+	s.mu.Lock()
+	f := s.onLock
+	s.mu.Unlock()
+	f(false)
+}
 
 type system struct{ downloads string }
 
@@ -1176,4 +1182,200 @@ func TestDialBehindItsSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.wait(t, "recorded", func() bool { d := r.phone.Rec().Dials; return len(d) == 1 && d[0] == "+15550100" })
+}
+
+// Only a song playing when the phone was last heard is offered: one paused before the link dropped isn't, even if
+// it played earlier.
+func TestPausedPhoneLeavingIsNotOffered(t *testing.T) {
+	for _, steps := range [][]bool{{false}, {true, false}} {
+		r := newRig(t, nil)
+		for _, playing := range steps {
+			r.phone.SetMedia(phoneSong(playing))
+			r.wait(t, "phone media", func() bool { m := r.c.Snapshot().PhoneMedia; return m != nil && m.Playing == playing })
+		}
+		r.phone.SetInRange(false)
+		r.wait(t, "down", func() bool { return !r.c.Link().Ready() })
+		time.Sleep(300 * time.Millisecond)
+		if l := r.c.Snapshot().LeftBehind; l != nil {
+			t.Fatalf("%v: a paused song offered: %+v", steps, l)
+		}
+	}
+}
+
+// ---- the offer after waking ----
+
+// quietHere stops the music on this computer.
+func (r *rig) quietHere(t *testing.T) {
+	t.Helper()
+	r.media.mu.Lock()
+	r.media.state.Playing = false
+	r.media.mu.Unlock()
+	r.media.changes <- struct{}{}
+	r.wait(t, "nothing playing here", func() bool { m := r.c.Snapshot().Computer; return m != nil && !m.Playing })
+}
+
+func (r *rig) playingHere(t *testing.T) {
+	t.Helper()
+	r.media.mu.Lock()
+	r.media.state.Playing = true
+	r.media.mu.Unlock()
+	r.media.changes <- struct{}{}
+}
+
+// wakeRig: nothing playing here, the phone playing, then this computer sleeps and wakes.
+func wakeRig(t *testing.T, set map[string]any) *rig {
+	r := newRig(t, set)
+	r.quietHere(t)
+	r.phone.SetMedia(phoneSong(true))
+	r.wait(t, "phone media", func() bool { m := r.c.Snapshot().PhoneMedia; return m != nil && m.Playing })
+	if r.c.Snapshot().CarryOn != nil {
+		t.Fatal("offered without waking")
+	}
+	r.scr.sleep()
+	r.scr.wake()
+	return r
+}
+
+func offered(r *rig) bool { co := r.c.Snapshot().CarryOn; return co != nil && co.Title == "Phone Song" }
+
+func TestOfferAfterWakeOnceAndTaken(t *testing.T) {
+	r := wakeRig(t, nil)
+	r.wait(t, "offered after waking", func() bool { return offered(r) })
+	r.c.TakeCarryOn()
+	if r.c.Snapshot().CarryOn != nil {
+		t.Fatal("still offered after taking it")
+	}
+	// The live hand-over: the source here gets the song, and the phone is paused.
+	r.wait(t, "played here", func() bool { r.media.mu.Lock(); defer r.media.mu.Unlock(); return len(r.media.played) == 1 })
+	r.wait(t, "phone paused", func() bool {
+		for _, c := range r.phone.Rec().MediaCmds {
+			if c.Str("cmd") == "pause" {
+				return true
+			}
+		}
+		return false
+	})
+	// Once per wake: the phone playing again with silence here makes no second offer.
+	r.quietHere(t)
+	r.phone.SetMedia(phoneSong(true))
+	time.Sleep(500 * time.Millisecond)
+	if r.c.Snapshot().CarryOn != nil {
+		t.Fatal("offered twice in one wake")
+	}
+}
+
+func TestOfferAfterWakeWithdrawn(t *testing.T) {
+	t.Run("phone stops", func(t *testing.T) {
+		t.Parallel()
+		r := wakeRig(t, nil)
+		r.wait(t, "offered", func() bool { return offered(r) })
+		r.phone.SetMedia(phoneSong(false))
+		r.wait(t, "withdrawn", func() bool { return r.c.Snapshot().CarryOn == nil })
+	})
+	t.Run("music starts here", func(t *testing.T) {
+		t.Parallel()
+		r := wakeRig(t, nil)
+		r.wait(t, "offered", func() bool { return offered(r) })
+		r.playingHere(t)
+		r.wait(t, "withdrawn", func() bool { return r.c.Snapshot().CarryOn == nil })
+	})
+	t.Run("link drops", func(t *testing.T) {
+		t.Parallel()
+		r := wakeRig(t, nil)
+		r.wait(t, "offered", func() bool { return offered(r) })
+		r.phone.SetInRange(false)
+		r.wait(t, "withdrawn", func() bool { return r.c.Snapshot().CarryOn == nil })
+	})
+	t.Run("not now", func(t *testing.T) {
+		t.Parallel()
+		r := wakeRig(t, nil)
+		r.wait(t, "offered", func() bool { return offered(r) })
+		r.c.DeclineCarryOn()
+		if r.c.Snapshot().CarryOn != nil {
+			t.Fatal("still offered")
+		}
+	})
+	t.Run("switched off", func(t *testing.T) {
+		t.Parallel()
+		r := wakeRig(t, nil)
+		r.wait(t, "offered", func() bool { return offered(r) })
+		r.prefs.Set("handoff", false)
+		r.wait(t, "withdrawn", func() bool { return r.c.Snapshot().CarryOn == nil })
+	})
+}
+
+// The offer's time and the window after waking (both shortened here; they don't run in parallel with other tests
+// because they change package settings).
+func TestOfferAfterWakeTimes(t *testing.T) {
+	oldShown, oldWindow := *core.CarryOnShown, *core.CarryOnWindow
+	defer func() { *core.CarryOnShown, *core.CarryOnWindow = oldShown, oldWindow }()
+	*core.CarryOnShown = time.Second
+	r := wakeRig(t, nil)
+	r.wait(t, "offered", func() bool { return offered(r) })
+	r.wait(t, "gone after its time", func() bool { return r.c.Snapshot().CarryOn == nil })
+
+	// Woken, but the phone only plays after the window has closed: no offer.
+	*core.CarryOnWindow = 500 * time.Millisecond
+	r = newRig(t, nil)
+	r.quietHere(t)
+	r.scr.sleep()
+	r.scr.wake()
+	r.wait(t, "back", func() bool { return r.c.Link().Ready() })
+	time.Sleep(time.Second)
+	r.phone.SetMedia(phoneSong(true))
+	r.wait(t, "phone media", func() bool { m := r.c.Snapshot().PhoneMedia; return m != nil && m.Playing })
+	time.Sleep(300 * time.Millisecond)
+	if r.c.Snapshot().CarryOn != nil {
+		t.Fatal("offered after the window")
+	}
+}
+
+func TestOfferAfterWakeNeeds(t *testing.T) {
+	check := func(t *testing.T, r *rig) {
+		r.wait(t, "back", func() bool { m := r.c.Snapshot().PhoneMedia; return r.c.Link().Ready() && m != nil })
+		time.Sleep(500 * time.Millisecond)
+		if r.c.Snapshot().CarryOn != nil {
+			t.Fatal("offered")
+		}
+	}
+	t.Run("its switch off", func(t *testing.T) {
+		t.Parallel()
+		check(t, wakeRig(t, map[string]any{"offerOnWake": false}))
+	})
+	t.Run("moving music off", func(t *testing.T) {
+		t.Parallel()
+		check(t, wakeRig(t, map[string]any{"handoff": false}))
+	})
+	t.Run("music playing here", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, nil)
+		r.phone.SetMedia(phoneSong(true))
+		r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
+		r.scr.sleep()
+		r.scr.wake()
+		check(t, r)
+	})
+	t.Run("phone paused", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, nil)
+		r.quietHere(t)
+		r.phone.SetMedia(phoneSong(false))
+		r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
+		r.scr.sleep()
+		r.scr.wake()
+		check(t, r)
+	})
+	t.Run("screen locked, then unlocked", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, nil)
+		r.quietHere(t)
+		r.phone.SetMedia(phoneSong(true))
+		r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
+		r.scr.userLocks()
+		r.scr.sleep()
+		r.scr.wake()
+		check(t, r)
+		r.scr.unlock()
+		r.wait(t, "offered once unlocked", func() bool { return offered(r) })
+	})
 }

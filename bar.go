@@ -32,7 +32,9 @@ type barFeed struct {
 	left     string // the hand-over offer shown ("" none)
 }
 
-func newBarFeed(svc *Link, settings *Settings) *barFeed { return &barFeed{svc: svc, settings: settings} }
+func newBarFeed(svc *Link, settings *Settings) *barFeed {
+	return &barFeed{svc: svc, settings: settings}
+}
 
 // on: the switch (Settings › General › Touch Bar) and someone listening.
 func (b *barFeed) on() bool {
@@ -74,6 +76,10 @@ func (b *barFeed) snapshot(s core.Snapshot) {
 	if l := s.LeftBehind; l != nil {
 		left = l.Title + "\x00" + l.Artist
 		lm = control.Msg{"type": "handoff", "title": l.Title, "artist": l.Artist, "app": l.App}
+	} else if l := s.CarryOn; l != nil {
+		// After waking, with the phone here and playing: "Play Here" moves the music live (bar.takeHere).
+		left = "live\x00" + l.Title + "\x00" + l.Artist
+		lm = control.Msg{"type": "handoff", "title": l.Title, "artist": l.Artist, "app": l.App, "live": true}
 	}
 	b.mu.Lock()
 	sendTr := key != b.transfer
@@ -149,9 +155,16 @@ func (b *barFeed) handle(typ string, m control.Msg, sub func([]string)) (control
 			return nil, control.Errf("notFound", "That code has gone"), true
 		}
 	case "bar.takeLeft":
-		c.TakeLeftBehind()
+		if s := c.Snapshot(); s.LeftBehind == nil && s.CarryOn != nil {
+			c.TakeCarryOn() // a plugin from before bar.takeHere, answering the offer after waking
+		} else {
+			c.TakeLeftBehind()
+		}
+	case "bar.takeHere":
+		c.TakeCarryOn()
 	case "bar.notNow":
-		// Nothing to do here: the prompt goes away on the bar; the panel keeps its offer.
+		// The prompt goes away on the bar; the panel keeps its left-behind offer, the offer after waking ends.
+		c.DeclineCarryOn()
 	default:
 		return nil, control.Errf("unsupported", "Unknown request %q", typ), true
 	}

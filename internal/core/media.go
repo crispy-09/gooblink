@@ -141,7 +141,7 @@ type mediaState struct {
 	phoneArt     map[string]string
 	hereArtKey   string      // source and artwork id of the cover shown for this computer's music
 	hereArt      string      // its data: URL, "" until fetched
-	left         *PhoneMedia // what the phone played when it was last heard
+	left         *PhoneMedia // the phone's player as last heard (playing or paused; nil when it played nothing)
 	leftQueue    []QueueItem
 	handoffAsked time.Time
 	snapKey      string
@@ -150,9 +150,12 @@ type mediaState struct {
 	phoneDelay   time.Duration // about how long a message takes to reach the phone: half of that round trip
 	moving       string        // a title asked of the phone's player; the computer pauses once it plays
 	movingUntil  time.Time
-	movingGen    int    // which hand-over to the phone "moving" belongs to
-	movingFrom   string // the source it left, paused once the phone plays
-	handTo       string // the source that asked for the phone's music (its own window), for the next hand-over here
+	movingGen    int         // which hand-over to the phone "moving" belongs to
+	movingFrom   string      // the source it left, paused once the phone plays
+	handTo       string      // the source that asked for the phone's music (its own window), for the next hand-over here
+	wokeAt       time.Time   // when this computer woke, until the offer after waking is made
+	carryOn      *PhoneMedia // the offer after waking, while it stands
+	carryOnUntil time.Time
 }
 
 func (c *Core) startMedia() {
@@ -436,6 +439,7 @@ func (c *Core) phoneMedia(m proto.Msg) {
 	defer c.mu.Unlock()
 	if m.Str("title") == "" {
 		c.s.PhoneMedia = nil
+		c.media.left = nil // the last thing heard is that nothing plays
 		go c.offerDevices()
 		return
 	}
@@ -818,11 +822,12 @@ func (c *Core) moveToPhone(from string) {
 	})
 }
 
-// leftBehind is what the phone was playing when it went out of reach, offered for a day while it stays away.
+// leftBehind is what the phone was playing when it went out of reach, offered for a day while it stays away. Only
+// a song playing in the last update heard before the link dropped counts: one paused then isn't offered.
 // Called with c.mu held.
 func (c *Core) leftBehind() *PhoneMedia {
 	l := c.media.left
-	if l == nil || c.s.Link.Phase == link.PhaseReady || l.Title == "" || !c.cfg.Prefs.Bool("handoff") ||
+	if l == nil || !l.Playing || c.s.Link.Phase == link.PhaseReady || l.Title == "" || !c.cfg.Prefs.Bool("handoff") ||
 		!c.cfg.Prefs.Bool("offerLeftBehind") || time.Since(l.At) > 24*time.Hour {
 		return nil
 	}
@@ -849,6 +854,72 @@ func (c *Core) TakeLeftBehind() {
 			c.media.left = nil
 		}
 		c.mu.Unlock()
+		c.changed()
+	}
+}
+
+// ---- the offer after waking ----
+
+// carryOnWindow is how long after this computer wakes the offer to carry on here may still be made (the link has
+// to come back first); carryOnShown how long it stands once made (the Touch Bar banner's time).
+var (
+	carryOnWindow = time.Minute
+	carryOnShown  = 20 * time.Second
+)
+
+// computerWoke starts the one offer this wake may make.
+func (c *Core) computerWoke() {
+	c.mu.Lock()
+	c.media.wokeAt, c.media.carryOn = time.Now(), nil
+	c.mu.Unlock()
+}
+
+// computerSleeps withdraws the offer.
+func (c *Core) computerSleeps() {
+	c.mu.Lock()
+	c.media.wokeAt, c.media.carryOn = time.Time{}, nil
+	c.mu.Unlock()
+}
+
+// checkCarryOn makes or withdraws the offer after waking: made once per wake, within carryOnWindow, when the link
+// is ready, the phone plays, nothing plays here and the screen is unlocked; withdrawn when any of that stops
+// being so, the moving-music switches go off, or carryOnShown has passed. Runs before the windows hear of a change.
+func (c *Core) checkCarryOn() {
+	p := c.cfg.Prefs
+	on := p.Bool("handoff") && p.Bool("offerOnWake")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pm := c.s.PhoneMedia
+	ok := on && c.s.Link.Phase == link.PhaseReady && pm != nil && pm.Playing && pm.Title != "" &&
+		(c.s.Computer == nil || !c.s.Computer.Playing) && !c.presence.screenLocked && !c.presence.asleep
+	if c.media.carryOn != nil {
+		if !ok || !time.Now().Before(c.media.carryOnUntil) {
+			c.media.carryOn = nil
+		}
+		return
+	}
+	if !ok || c.media.wokeAt.IsZero() || time.Since(c.media.wokeAt) > carryOnWindow {
+		return
+	}
+	cp := *pm
+	cp.Sessions = nil
+	c.media.carryOn, c.media.carryOnUntil, c.media.wokeAt = &cp, time.Now().Add(carryOnShown), time.Time{}
+	time.AfterFunc(carryOnShown, c.changed)
+}
+
+// TakeCarryOn answers the offer after waking: the phone's music moves here as with MoveToComputer.
+func (c *Core) TakeCarryOn() {
+	c.DeclineCarryOn()
+	c.MoveToComputer()
+}
+
+// DeclineCarryOn withdraws the offer after waking ("Not Now").
+func (c *Core) DeclineCarryOn() {
+	c.mu.Lock()
+	had := c.media.carryOn != nil
+	c.media.carryOn = nil
+	c.mu.Unlock()
+	if had {
 		c.changed()
 	}
 }

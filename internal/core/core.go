@@ -128,6 +128,7 @@ type Snapshot struct {
 	Ringing     bool            `json:"ringing"`
 	Notifs      []Notif         `json:"notifs"`
 	LeftBehind  *PhoneMedia     `json:"leftBehind"` // what the phone played when it went out of reach, to carry on with here
+	CarryOn     *PhoneMedia     `json:"carryOn"`    // what the phone plays, offered once after this computer wakes (the Touch Bar)
 	PhoneMedia  *PhoneMedia     `json:"phoneMedia"`
 	Computer    *ComputerMedia  `json:"computerMedia"`
 	Sources     []SourceInfo    `json:"sources"`
@@ -251,11 +252,18 @@ func (c *Core) Snapshot() Snapshot {
 		s.BannersOK = c.cfg.Banners.Allowed()
 	}
 	s.LeftBehind = c.leftBehind()
+	if co := c.media.carryOn; co != nil {
+		cp := *co
+		s.CarryOn = &cp
+	}
 	return s
 }
 
 func (c *Core) changed() {
-	go c.cfg.OnChange()
+	go func() {
+		c.checkCarryOn()
+		c.cfg.OnChange()
+	}()
 	if c.cfg.Media != nil {
 		go c.offerDevices()
 	}
@@ -313,6 +321,8 @@ func (c *Core) SettingChanged(key string) {
 		c.resendMedia()
 	case "quietPhoneAtMac":
 		c.updateQuiet()
+	case "handoff", "offerOnWake", "offerLeftBehind":
+		c.changed()
 	case "phoneTheme":
 		c.sendTheme(false)
 	}
