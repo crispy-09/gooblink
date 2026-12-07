@@ -231,7 +231,7 @@ else
 fi
 
 if command -v wails3 >/dev/null 2>&1; then
-	have=$(wails3 version 2>/dev/null | head -n 1 | tr -d '[:space:]')
+	have=$(wails3 version 2>&1 | head -n 1 | tr -d '[:space:]') # it prints to stderr
 	[ "$have" = "$WAILS_WANT" ] || need "the Wails command line at $WAILS_WANT (found ${have:-an unknown version}): $WAILS_GET"
 else
 	need "the Wails v3 command line (wails3) at $WAILS_WANT: $WAILS_GET"
