@@ -602,6 +602,7 @@ func (c *Core) MoveFor(source, device, to string) {
 	if device != phoneDevice {
 		return
 	}
+	c.cfg.Log("a media source's own button: move the music to " + map[string]string{"device": "the phone", "source": "that source"}[to])
 	switch to {
 	case "device":
 		c.moveToPhone(source)

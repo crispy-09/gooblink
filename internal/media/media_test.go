@@ -257,14 +257,27 @@ func TestSourceAsksForHandOver(t *testing.T) {
 		}
 		return false
 	})
-	// from the phone: to this source
+	// the phone plays it: the source that asked is paused
+	phone.SetMedia(proto.M("media", "pkg", "dev.example.player", "app", "Player", "title", "Second", "artist", "Artist",
+		"dur", 180000, "pos", 1000, "playing", true, "rate", 1.0, "art", "", "search", true, "queue", true))
+	wait("the source paused", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, c := range h.cmds {
+			if c.Type == "pause" {
+				return true
+			}
+		}
+		return false
+	})
+	// from the phone (now playing the moved song): to this source
 	if err := src.Move(d.Via, "phone", ms.MoveToSource); err != nil {
 		t.Fatal(err)
 	}
 	wait("the phone's song played here", func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return h.items != nil && h.items.Items[0].Title == "Phone Song"
+		return h.items != nil && h.items.Items[0].Title == "Second" && h.items.Items[0].Artist == "Artist"
 	})
 	// moving music switched off: nothing offered
 	prefs.Set("handoff", false)
