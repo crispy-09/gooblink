@@ -259,20 +259,34 @@ func TestCallBanner(t *testing.T) {
 	h.find("release", nil)
 }
 
-// Files crossing: toasts, at most one a second, and one when done.
+// Files crossing: toasts in the window's words, at most one a second, and one when done.
 func TestTransferToasts(t *testing.T) {
 	h, l, _ := start(t, nil, nil)
 	for i := 1; i <= 5; i++ {
 		l.send(Msg{"type": "transfer", "id": "t", "name": "map.zip", "sending": true, "fraction": float64(i) / 10, "secondsLeft": 9})
 		time.Sleep(20 * time.Millisecond)
 	}
-	h.find("toast", func(m Msg) bool { return m["text"] == "Sending map.zip · 10% · 9 s left" })
+	h.find("toast", func(m Msg) bool { return m["text"] == "Sending map.zip · 10% · a few seconds left" })
 	time.Sleep(100 * time.Millisecond)
 	if n := h.count("toast"); n != 1 {
 		t.Fatalf("%d toasts in a tenth of a second", n)
 	}
-	l.send(Msg{"type": "transfer", "id": "t", "name": "map.zip", "sending": true, "fraction": 1, "done": true})
+	l.send(Msg{"type": "transfer", "id": "t", "name": "map.zip", "sending": true, "fraction": 1, "done": true, "ok": true})
 	h.find("toast", func(m Msg) bool { return m["text"] == "Sent map.zip to the phone" })
+}
+
+// Several files at once: which one of how many, minutes rather than seconds; cancelled on the phone is said so.
+func TestTransferToastsBatchAndCancel(t *testing.T) {
+	h, l, _ := start(t, nil, nil)
+	l.send(Msg{"type": "transfer", "id": "b", "name": "clip.mov", "sending": false, "fraction": 0.4, "secondsLeft": 200.0,
+		"bytes": 400.0 * (1 << 20), "total": 1000.0 * (1 << 20), "index": 2.0, "count": 5.0})
+	h.find("toast", func(m Msg) bool { return m["text"] == "Receiving clip.mov (2 of 5) · 40% · about 3 min left" })
+	l.send(Msg{"type": "transfer", "id": "b", "name": "clip.mov", "sending": false, "fraction": 0.4, "count": 5.0, "index": 5.0,
+		"done": true, "ok": false, "cancelled": true, "byPhone": true})
+	h.find("toast", func(m Msg) bool { return m["text"] == "Receiving 5 files cancelled on the phone" })
+	// A GoobLink from before "ok": done meant arrived.
+	l.send(Msg{"type": "transfer", "id": "c", "name": "a.txt", "sending": false, "fraction": 1, "done": true})
+	h.find("toast", func(m Msg) bool { return m["text"] == "Received a.txt" })
 }
 
 // The offer to carry on the phone's music here.

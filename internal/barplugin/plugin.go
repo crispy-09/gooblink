@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gooblink/internal/files"
 )
 
 // ID is the plugin's id, equal to its signing identifier (GoobBar's first-party list has it).
@@ -221,21 +223,16 @@ func (p *Plugin) fromLink(m Msg) {
 		if !p.set.transfers || boolean(m, "gone") {
 			return
 		}
-		name := str(m, "name")
-		sending := boolean(m, "sending")
-		if boolean(m, "done") {
-			p.toast(map[bool]string{true: "Sent " + name + " to the phone", false: "Received " + name}[sending],
-				map[bool]string{true: "arrow.up.doc", false: "arrow.down.doc"}[sending], 3, true)
+		t := transferOf(m)
+		symbol := map[bool]string{true: "arrow.up.doc", false: "arrow.down.doc"}[t.Sending]
+		if t.Done {
+			p.toast(files.Outcome(t), symbol, 3, true)
 			return
 		}
 		if time.Since(p.toastAt) < time.Second {
 			return // a toast a second is plenty; the next one carries the newer figure
 		}
-		text := fmt.Sprintf("%s %s · %d%%", map[bool]string{true: "Sending", false: "Receiving"}[sending], name, int(num(m, "fraction")*100))
-		if s := int(num(m, "secondsLeft")); s > 0 {
-			text += fmt.Sprintf(" · %d s left", s)
-		}
-		p.toast(text, map[bool]string{true: "arrow.up.doc", false: "arrow.down.doc"}[sending], 2, false)
+		p.toast(TransferText(t), symbol, 2, false)
 	case "handoff":
 		if boolean(m, "gone") {
 			if p.waiting != nil && p.waiting.kind == "handoff" {
@@ -262,6 +259,29 @@ func (p *Plugin) fromLink(m Msg) {
 		}
 		p.show(&banner{kind: "handoff", title: "Carry on here?", text: what, live: boolean(m, "live")}, "")
 	}
+}
+
+// transferOf reads a transfer event (docs/control.md, "Bar events").
+func transferOf(m Msg) files.Progress {
+	t := files.Progress{ID: str(m, "id"), Name: str(m, "name"), Sending: boolean(m, "sending"), Fraction: num(m, "fraction"),
+		SecondsLeft: int(num(m, "secondsLeft")), Bytes: int64(num(m, "bytes")), Total: int64(num(m, "total")),
+		Index: int(num(m, "index")), Count: int(num(m, "count")), Done: boolean(m, "done"), OK: boolean(m, "ok"),
+		Cancelled: boolean(m, "cancelled"), ByPhone: boolean(m, "byPhone")}
+	if _, said := m["ok"]; !said && !t.Cancelled {
+		t.OK = true // a GoobLink from before "ok" sent "done" only for a file that arrived
+	}
+	return t
+}
+
+// TransferText is a transfer's toast: the window's words, short (no sizes), with the percentage the bar can't draw.
+// "Sending map.zip (2 of 3) · 40% · about 25 s left".
+func TransferText(t files.Progress) string {
+	label, detail := files.Words(t, true)
+	s := fmt.Sprintf("%s · %d%%", label, int(t.Fraction*100))
+	if detail != "" {
+		s += " · " + detail
+	}
+	return s
 }
 
 // ---- the bar ----
