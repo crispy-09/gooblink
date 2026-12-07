@@ -4,31 +4,82 @@
 
 GoobLink links an Android phone and a computer over Bluetooth LE: the phone's notifications (with reply and buttons), music both ways with hand-over, clipboard both ways, files both ways, the phone's battery, ringing it, and locking the computer when the phone leaves. It is a Go and [Wails](https://v3.wails.io) desktop app for macOS, Windows and Linux, plus an Android app (Kotlin, Compose) in `android/`. It is one person's tool, published as it is; it is not a product and has no support.
 
-**What works where, and how far it was tested.** macOS is the system it was built on: every part is tested against a **simulated phone** (`internal/phonesim`), and with a real phone pairing, the session, notifications arriving, Do Not Disturb and music both ways were seen working; dismiss, reply, clipboard, files, ring, lock and screenshots were not yet tried by hand. Windows and Linux are **built, not run**: Bluetooth, clipboard, notifications and locking are written for them, mirroring and Send to Phone are not. The Android app is built and unit-tested, its screens drawn under Robolectric; this copy of it has **not been run on a phone or emulator**. Details are in "What is here" and "Not yet tried" below.
-
-**Building from a fresh clone.** GoobLink needs **GoobKit** (the suite's design system: `@goobkit/ui` and the Go packages `goobkit/mediasource` and `goobkit/theme`) checked out as a sibling folder, `../GoobKit`; `go.mod` and `frontend/package.json` point there. Then, with Go (the version in `go.mod`), Node.js and npm, and the Wails v3 command line (`wails3`):
-
-```sh
-cd frontend && npm install && cd ..
-wails3 build                      # bindings, frontend and app: bin/GoobLink (bin/GoobLink.app on macOS)
-go test -race -tags goobdev ./... # about 2 minutes
-```
-
-To try it without a phone, build the development version (`wails3 build EXTRA_TAGS=goobdev`) and run it against the simulated phone: `GOOBLINK_SIM=1 GOOBLINK_KEYCHAIN=memory GOOBLINK_SETTINGS_DIR=<scratch> GOOB_CONFIG_DIR=<scratch> GOOBLINK_RUN_DIR=<scratch>/run bin/GoobLink` (no Bluetooth, nothing stored in the keychain, its own clipboard). A production build uses Bluetooth, the system's notifications and keychain, and on macOS needs signing (`GOOBLINK_SIGN_ID`, "Building and testing") to take commands or reach media sources. The phone app: `cd android && ./gradlew assembleDebug` with the Android SDK and JDK 25; see `android/README.md` (a build without your own signing key is debug-signed and must not be distributed).
-
 **Trust model.** The computer and the phone trust each other through the pairing key (six digits compared on both screens); everything on the link is encrypted with it. On the computer, other programs reach the running app only through its control channel (`docs/control.md`), a socket only this user can open:
 
 - **On macOS** any program run by the same user can invoke the signed app's own command line, so `--status`, `--ring`, `--phone-dnd`, `--photo`, `--move`, `--cancel-transfer`, `notify`, `--settings`, `--login` and, if its switch is on (General › *Let other apps start a call*, off by default), `--dial` are available to it. Notification content, replies, login codes and the rest of the Touch Bar feed are only served to the plugin whose code signature is checked (`dev.goob.link.bar`, same team).
 - **On Linux and Windows** the channel can only check that the peer is the same user: **same-user processes are trusted on Linux/Windows; these commands are available to them** (`status`, `ring`, `phoneDND`, `photo` (a picture from the phone's camera, once the person takes it), `move`, `cancelTransfer`, `notify`, `settings`, `login`, and `dial` behind its switch). The Touch Bar feed doesn't exist there: subscribing to it and every `bar.*` request are refused.
 - **On the phone**, other apps can share text, links and files to GoobLink; it asks before sending anything to the computer (*Ask before sending to the computer*, on by default) and never sends its own private files (`android/README.md`).
 
+## Status
+
+macOS is the system it was built on: every part is tested against a **simulated phone** (`internal/phonesim`), and with a real phone pairing, the session, notifications arriving, Do Not Disturb and music both ways were seen working; dismiss, reply, clipboard, files, ring, lock and screenshots were not yet tried by hand. Windows and Linux are **built, not run**: Bluetooth, clipboard, notifications and locking are written for them, mirroring and Send to Phone are not. The Android app is built and unit-tested, its screens drawn under Robolectric; this copy of it has **not been run on a phone or emulator**. Details are in "What is here" and "Not yet tried" below.
+
+**Second milestone:** the core, the features, the app, screen mirroring, the command line and GoobLink's GoobBar plugin are written and tested against a **simulated phone** on macOS (the plugin also in a preview copy of GoobBar). With a real phone it has been tried only briefly, while the legacy app usually holds the link (see "Not yet tried"). Windows and Linux are **built, not run**.
+
+There are **no binary releases** and **no updater**, in the app or anywhere else: GoobLink is installed and updated from source, with the scripts below. The builds aren't notarised (a downloaded copy would be stopped by macOS's Gatekeeper, and an ad hoc or someone else's signature couldn't do what a signature of your own team can, see below), and the Linux and Windows builds have never been run; building it yourself is the honest way to get it.
+
+## Install
+
+`scripts/install.sh` (macOS and Linux) checks what the build needs and says what is missing and how to get it, clones [GoobKit](https://github.com/crispy-09/goobkit) next to this folder as `../GoobKit` if it isn't there (it asks first; `--yes` doesn't ask), makes a production build and installs it for you, without `sudo`:
+
+```sh
+git clone https://github.com/crispy-09/gooblink.git GoobLink
+cd GoobLink
+scripts/install.sh            # --help for the options
+```
+
+It needs Go (the version in `go.mod`), Node.js 20 or newer with npm, the Wails v3 command line at the version in `go.mod` (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`), and the Xcode command line tools on macOS or the GTK 3 and WebKitGTK 4.1 development packages on Linux. GoobKit's folder must be named exactly `GoobKit`.
+
+| | macOS | Linux |
+| --- | --- | --- |
+| Build | `wails3 package` | `wails3 build EXTRA_TAGS=gtk3` (GTK 3, WebKitGTK 4.1) |
+| Installs | `~/Applications/GoobLink.app` (`--system`: `/Applications`) | `~/.local/opt/goob/GoobLink`, a launcher in `~/.local/share/applications/dev.goob.link.desktop`, the icon in `~/.local/share/icons/hicolor/512x512/apps/GoobLink.png` |
+| Elsewhere | `--prefix DIR`: `DIR/GoobLink.app` | `--prefix DIR`: `DIR/GoobLink` (launcher and icon still in `~/.local/share`) |
+
+It leaves a small `.gooblink-install` file beside the app (macOS) or in the prefix (Linux) saying what it installed, for `update.sh` and `--uninstall`. It refuses to replace GoobLink while it runs from there, and won't replace an app of the same name that isn't this one (the bundle id must be `dev.goob.link`). On first start, pair the phone: on the computer Settings › Pairing › *Pair a phone*, on the phone *Pair*, and check that the six digits match on both.
+
+**Signing on macOS.** Without `GOOBLINK_SIGN_ID` the app is signed ad hoc (what `wails3 package` does). Such a build can't do everything, because several parts check a team signature:
+
+- the command line (`GoobLink --status`, `--ring`, …) can't reach the running app: its control channel only accepts programs signed by the same team as the app;
+- it can't connect to media sources (GoobMusic and others; Settings › Media says so), and the GoobBar Touch Bar plugin can't be used: both check a team signature;
+- macOS may ask again for Bluetooth, notification or keychain access after each update, since every ad hoc build has a new signature.
+
+Pairing and the link to the phone aren't known to need a team signature, but an ad hoc build has not been tried with a real phone. With an Apple Development identity of your own, `GOOBLINK_SIGN_ID="Apple Development: …" scripts/install.sh` signs it through `scripts/sign-macos.sh` instead. The command line then works with the app; media sources also check their own list of accepted apps and the GoobBar plugin needs GoobBar signed by the same team (see "Quirks" and `docs/feedback.md`).
+
+**Linux:** this path is untested. The app has been cross-compiled without its window, never built with it nor run (see "Status" and "Not yet tried"), and `install.sh`'s Linux half has not been run either. The script adds no system packages and needs no `sudo`; clipboard sync needs `wl-clipboard` (Wayland) or `xclip` (X11), and Bluetooth needs BlueZ running.
+
+**Windows** has no script; this is untested (the Windows build has been cross-compiled, never run). With Go, Node.js and npm, the Wails CLI as above, Git, and the WebView2 runtime (part of Windows 11): clone `gooblink` and `goobkit` side by side as `GoobLink` and `GoobKit`, then in `GoobLink` run `cd frontend`, `npm ci`, `cd ..`, `wails3 build`, and copy `bin\GoobLink.exe` wherever you keep programs. To update, pull both and build again.
+
+### Installing the phone app
+
+Android 14 or later. There is no store listing and no script that talks to a phone; build it and install it yourself (details in `android/README.md`). The phone app is built and unit-tested but **has not been run on a phone or emulator**.
+
+1. Install the Android SDK and JDK 25, and write the SDK's folder to `android/local.properties` as `sdk.dir=…`.
+2. `cd android && ./gradlew assembleRelease`. Without a key of your own the build is signed with your machine's debug key: fine for your own phone, not for handing on. To use your own key, give a keystore in `android/keystore.properties` or the `GOOBLINK_KEYSTORE…` variables, as `android/README.md` describes.
+3. With USB debugging on: `adb install -r app/build/outputs/apk/release/app-release.apk`. Or copy the APK to the phone and open it there (allow installs from that app when asked).
+4. Open GoobLink on the phone, give it the permissions it asks for (Bluetooth, notifications, notification access), and pair.
+
+## Update
+
+```sh
+scripts/update.sh             # --prefix DIR or --system if you installed with them
+```
+
+It runs `git pull --ff-only` here and in `../GoobKit`, then `scripts/install.sh` with the options of the last install. It stops without changing anything when either checkout has uncommitted changes to tracked files or has diverged from its upstream, and when GoobLink is running from the install: quit it, run `update.sh`, then open GoobLink again (the script never stops it). When nothing new came and the install is already of these commits, it says "already up to date" and builds nothing; `--rebuild` builds and installs again anyway. The phone app is updated by building and installing it again.
+
+## Uninstall
+
+```sh
+scripts/install.sh --uninstall        # with the same --prefix or --system as the install
+```
+
+It removes only what it installed: the app (or program, launcher and icon on Linux) and its `.gooblink-install` file. It never removes your settings or pairing, and says where they are: on macOS `~/Library/Application Support/dev.goob.link` (settings, control socket), `~/Library/Caches/dev.goob.link` and the login keychain item `dev.goob.link` (the pairing key); on Linux `~/.config/dev.goob.link`, `~/.cache/dev.goob.link` and the Secret Service item `dev.goob.link`. If you turned on *Start at login* (General), turn it off before uninstalling, or remove the login item afterwards. Uninstall the phone app on the phone.
+
 ## What it does
 
 Links an Android phone and a computer over Bluetooth LE: the phone's notifications (reply, buttons, dismiss), music both ways with hand-over, clipboard both ways, files and pictures both ways, the phone's battery and signal, ringing it, its Do Not Disturb, and locking the computer when the phone leaves.
 
 This folder is the **new GoobLink**: one Go codebase for macOS, Windows and Linux, drawn with [Wails](https://v3.wails.io) and GoobKit, that speaks **the legacy protocol** (plus the small additions in `PROTOCOL.md`, which an older phone app ignores), and, in `android/`, the phone app, copied from the legacy app and redrawn on GoobKit's look with the same protocol and behaviour, plus the additions in `PROTOCOL.md`: it takes the computer's colours, the rest of a hand-over's queue, and cancels transfers either way (`android/README.md`). It replaces the legacy GoobLink (a Swift Mac app and its phone app, not public), which is still the one in daily use; nothing here has replaced it yet.
-
-**Status (second milestone):** the core, the features, the app, screen mirroring, the command line and GoobLink's GoobBar plugin are written and tested against a **simulated phone** on macOS (the plugin also in a preview copy of GoobBar). With a real phone it has been tried only briefly, while the legacy app usually holds the link (see "Not yet tried"). Windows and Linux are **built, not run**.
 
 ## What is here
 
@@ -48,7 +99,7 @@ This folder is the **new GoobLink**: one Go codebase for macOS, Windows and Linu
 | `internal/media` | GoobLink as a consumer of media sources (GoobKit's contract): finds the running sources, follows what they play and their queue, commands, artwork, hand-over with `playItems`, the phone offered to sources that show other devices (`devices`) and their `move`. | GoobKit's server in-process; and signed, with real programs: **GoobBar's GoobTestSource** (state, queue, artwork, a hand-over it answered "none of these songs") and **GoobMusic** (connected and read its state). |
 | `internal/platform` | What differs per system (see below). | macOS: clipboard change count, idle time, front app, battery, keychain write/read/delete under a test service, Accessibility check, Wi-Fi address. Lock screen and the Wi-Fi join **not run** (they lock the screen and take the computer off its Wi-Fi). |
 | `main.go`, `tray.go`, `service.go`, `wire.go`, `frontend/` | The app: menu bar panel and window on GoobKit, the suite theme, bindings for the frontend. On macOS the Dock icon has its switch (General › *Show in the Dock*, on by default): off, the app lives in the menu bar and is in the Dock only while its window is open; without the menu bar icon the Dock icon stays. On macOS the menu bar icon is a phone that fills with the phone's battery level (to the nearest ten, a bolt inside it while it charges, struck through while the phone is away; General › *Phone's battery in the icon*, on by default; images in `build/tray/battery/`, drawn by GoobKit's `tools/icons/make.py`). From GoobKit's template. | Run against the simulated phone; every pane and the panel screenshotted. |
-| `android/` | The phone app (`dev.gooblink`, Kotlin and Compose): the legacy app's protocol and features, plus the computer's colours (`theme`, `PROTOCOL.md`), its screens rebuilt on `android/goobkit` (GoobKit's tokens and `paletteFromSeed` in Kotlin) in the desktop's order: the computer, then General … Appearance. Same application id and signing as the legacy build, so it installs over it and keeps the pairing. `android/docs/design.md`. | Built; unit tests (protocol vectors, the palette against GoobKit's JavaScript: all equal, the computer's colour kept, cleared and winning over the phone's own choice), lint; every screen drawn light and dark under Robolectric. **Not run on a phone or emulator** (no emulator on this Mac; the user's phone must not be touched). |
+| `android/` | The phone app (`dev.gooblink`, Kotlin and Compose): the legacy app's protocol and features, plus the computer's colours (`theme`, `PROTOCOL.md`), its screens rebuilt on `android/goobkit` (GoobKit's tokens and `paletteFromSeed` in Kotlin) in the desktop's order: the computer, then General … Appearance. Same application id and signing as the legacy build, so it installs over it and keeps the pairing. `android/docs/design.md`. | Built; unit tests (protocol vectors, the palette against GoobKit's JavaScript: all equal, the computer's colour kept, cleared and winning over the phone's own choice), lint; every screen drawn light and dark under Robolectric. **Not run on a phone or emulator** (no emulator was available, and the author's phone was not used for it). |
 
 ### The app
 
@@ -113,7 +164,19 @@ Mirroring, Send to Phone and the media/Bluetooth layers on Windows and Linux; Go
 - **The hotspot, the direct link and `--photo` with a real phone**, and `--dial` at all (the simulator only records it).
 - **Windows and Linux:** cross-compiled (Windows: the whole app; Linux: everything but the window, which needs the GTK headers), never run.
 
-## Building and testing
+## Building from source (development)
+
+For working on GoobLink itself. It needs **GoobKit** (the suite's design system: `@goobkit/ui` and the Go packages `goobkit/mediasource` and `goobkit/theme`) checked out as a sibling folder, `../GoobKit`; `go.mod` and `frontend/package.json` point there. Then, with Go (the version in `go.mod`), Node.js and npm, and the Wails v3 command line (`wails3`):
+
+```sh
+cd frontend && npm ci && cd ..
+wails3 build                      # bindings, frontend and app: bin/GoobLink (bin/GoobLink.app on macOS)
+go test -race -tags goobdev ./... # about 2 minutes
+```
+
+On Linux, build with `EXTRA_TAGS=gtk3` (with `goobdev` too: `EXTRA_TAGS=gtk3,goobdev`): that is the GTK 3 / WebKitGTK 4.1 stack `scripts/install.sh` uses and GoobKit's template was run on; Wails' default Linux stack is GTK 4 / WebKitGTK 6.0. Neither has been built here with GoobLink's window (cross-compiling leaves it out: it needs the GTK headers; see "Not yet tried").
+
+To try it without a phone, build the development version (`wails3 build EXTRA_TAGS=goobdev`) and run it against the simulated phone: `GOOBLINK_SIM=1 GOOBLINK_KEYCHAIN=memory GOOBLINK_SETTINGS_DIR=<scratch> GOOB_CONFIG_DIR=<scratch> GOOBLINK_RUN_DIR=<scratch>/run bin/GoobLink` (no Bluetooth, nothing stored in the keychain, its own clipboard). A production build uses Bluetooth, the system's notifications and keychain, and on macOS needs signing (`GOOBLINK_SIGN_ID`, below) to take commands or reach media sources. The phone app: `cd android && ./gradlew assembleDebug` with the Android SDK and JDK 25; see `android/README.md` (a build without your own signing key is debug-signed and must not be distributed).
 
 - Phone app: `cd android && ./gradlew assembleRelease testDebugUnitTest lintDebug` (Android SDK in `local.properties`, JDK 25); signing and installing are in `android/README.md`.
 - The page's own tests (the transfer's words): `cd frontend && npm test` (Node's test runner, nothing to install).
@@ -143,3 +206,7 @@ Mirroring, Send to Phone and the media/Bluetooth layers on Windows and Linux; Go
 - The panel as a place to open ten times a day: unread count on the icon, the last three notifications collapsed to one line each with a swipe to clear, "Send clipboard to phone" when the clipboard has a file or picture, the phone's screen one tap away when scrcpy is there.
 - Transfer progress on the bar as a progress item in a short takeover for big files, instead of toasts.
 - Read the phone's signal on Windows through WinRT's `BluetoothLEDevice` directly, outside tinygo bluetooth.
+
+## Licence
+
+MIT, see `LICENSE`. The direct dependencies and their licences are in `THIRD_PARTY.md`; how to report a security problem is in `SECURITY.md`, and how to contribute in `CONTRIBUTING.md` and `AGENTS.md`.
