@@ -47,15 +47,17 @@ func main() {
 	// The suite theme (GoobKit's contracts/theme.md): light or dark and the colour, shared by every Goob app. Every
 	// change to the shared file, from any app, reaches this app's windows as "goob:theme".
 	var app *application.App
+	svc := &Link{}
 	suiteTheme := theme.NewService(theme.Options{OnChange: func(s theme.State) {
 		if app != nil {
 			app.Event.Emit("goob:theme", s)
 		}
+		svc.themeChanged() // the phone app follows this computer's colours (Appearance)
 	}})
 	defer theme.Shutdown(suiteTheme)
 
 	ns := notifications.New()
-	svc := &Link{}
+	svc.suiteTheme = suiteTheme
 	services := []application.Service{application.NewService(settings), application.NewService(suiteTheme), application.NewService(svc)}
 	// The system's notifications need a bundled app; the simulator (development builds) never uses them.
 	if os.Getenv("GOOBLINK_SIM") != "1" {

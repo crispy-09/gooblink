@@ -1,6 +1,6 @@
 <!-- The main window: the phone, then the settings panes. -->
 <script>
-  import { AppWindow, Sidebar, SidebarItem, Toaster, AppearancePane } from '@goobkit/ui'
+  import { AppWindow, Sidebar, SidebarItem, Toaster } from '@goobkit/ui'
   import { Events, System } from '@wailsio/runtime'
   import Smartphone from '@lucide/svelte/icons/smartphone'
   import Settings from '@lucide/svelte/icons/settings'
@@ -22,6 +22,7 @@
   import Files from './panes/Files.svelte'
   import Pairing from './panes/Pairing.svelte'
   import Screen from './panes/Screen.svelte'
+  import Appearance from './panes/Appearance.svelte'
   import MonitorSmartphone from '@lucide/svelte/icons/monitor-smartphone'
   import { view } from './lib/link.svelte.js'
 
@@ -36,7 +37,7 @@
     { id: 'files', label: 'Files', icon: Folder, tint: 'green', component: Files, settings: true },
     ...(System.IsMac() ? [{ id: 'screen', label: 'Screen', icon: MonitorSmartphone, tint: 'teal', component: Screen, settings: true }] : []),
     { id: 'pairing', label: 'Pairing', icon: Bluetooth, tint: 'blue', component: Pairing, settings: true },
-    { id: 'appearance', label: 'Appearance', icon: Paintbrush, tint: 'purple', component: AppearancePane, settings: true },
+    { id: 'appearance', label: 'Appearance', icon: Paintbrush, tint: 'purple', component: Appearance, settings: true },
   ]
   let current = $state(view.paired ? 'phone' : 'pairing')
   const pane = $derived(panes.find((p) => p.id === current) ?? panes[0])

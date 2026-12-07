@@ -61,6 +61,7 @@ import dev.goob.kit.RoundStyle
 import dev.goob.kit.Segmented
 import dev.goob.kit.SettingsGroup
 import dev.goob.kit.SettingsRow
+import dev.goob.kit.SharedColour
 import dev.goob.kit.SuiteColours
 import dev.goob.kit.SwitchRow
 import dev.goob.kit.ThemeChoice
@@ -422,8 +423,10 @@ fun PairingPane(ui: UiState, perms: Perms, a: Actions, back: () -> Unit) {
 }
 
 @Composable
-fun AppearancePane(choice: ThemeChoice, a: Actions, back: () -> Unit) = GoobPane("Appearance", back) {
+fun AppearancePane(choice: ThemeChoice, shared: SharedColour?, ui: UiState, a: Actions, back: () -> Unit) = GoobPane("Appearance", back) {
     val c = GoobTheme.colors
+    val computer = computerName(ui)
+    val matching = choice.matchShared && shared != null
     SettingsGroup {
         SettingsRow("Appearance") {
             Segmented(listOf(Appearance.System to "System", Appearance.Light to "Light", Appearance.Dark to "Dark"), choice.appearance) { v ->
@@ -431,11 +434,18 @@ fun AppearancePane(choice: ThemeChoice, a: Actions, back: () -> Unit) = GoobPane
             }
         }
     }
-    SettingsGroup(title = "Colour", footer = when (choice.source) {
+    SettingsGroup(title = "Colour", footer = if (matching) null else when (choice.source) {
         ColourSource.Wallpaper -> "The colour Android takes from your wallpaper, or the one picked in Wallpaper & style."
         ColourSource.Custom -> "GoobLink uses this colour."
         ColourSource.App -> "GoobLink's own teal, without tinted backgrounds."
     }) {
+        SwitchRow("Match the computer's colours", choice.matchShared, { on -> a.setTheme { it.copy(matchShared = on) } },
+            description = when {
+                !choice.matchShared -> null
+                shared != null -> "The colour and tint set on $computer. Light or dark stays this phone's."
+                else -> "Once $computer shares its colour. Until then, the colour chosen below."
+            })
+        if (matching) return@SettingsGroup
         // The title above the choices: three of them don't fit beside it on a narrow phone.
         Column(Modifier.fillMaxWidth().background(c.raised).padding(GoobSpacing.s5), verticalArrangement = Arrangement.spacedBy(GoobSpacing.s4)) {
             Text("Colour from", style = GoobType.lg, color = c.text)

@@ -24,6 +24,8 @@ export const defaults = {
   transferPanel: true,
   // panel buttons
   menuRing: true, menuDND: true, menuLock: true, menuFiles: true, menuScreenshot: true, menuCamera: true, menuHotspot: false, touchBar: true, allowDial: false, menuScreen: true, mirror: true, mirrorQuality: 'balanced', menuMusic: true,
+  // appearance
+  phoneTheme: true,
 }
 
 export const settings = $state({ ...defaults })

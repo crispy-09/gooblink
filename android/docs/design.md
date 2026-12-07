@@ -16,7 +16,7 @@
 | Durations | `GoobMotion` (switch and colour changes) |
 | Lucide icons, one colour | `GoobIcons` (Lucide 1.88 paths, stroke 2): `--text-2` in rows, `--text` on round buttons, accent text only when on or chosen |
 
-Where the colour comes from (Appearance pane): **Wallpaper** (default, as the suite's "from the desktop picture"): Android's Material You colour used as the seed; **One colour**: GoobKit's nine preset colours; **GoobLink's own**: teal, untinted, as the suite's `app` source. Light/dark: System, Light, Dark. "Tint backgrounds" as on the desktop.
+Where the colour comes from (Appearance pane): **Match the computer's colours** (on by default): the seed and tint the computer sends (`theme`, `../../PROTOCOL.md`), used while there is one, with the phone's own choices hidden; otherwise the phone's own choice: **Wallpaper** (default, as the suite's "from the desktop picture"): Android's Material You colour used as the seed; **One colour**: GoobKit's nine preset colours; **GoobLink's own**: teal, untinted, as the suite's `app` source. Light/dark: System, Light, Dark. "Tint backgrounds" as on the desktop.
 
 ## Screens
 
@@ -39,4 +39,4 @@ Where the colour comes from (Appearance pane): **Wallpaper** (default, as the su
 - **Quick actions have captions.** The desktop's round buttons rely on tooltips; a phone has no hover, so each has a short name under it.
 - **Thin panes.** Most settings live on the computer (which apps send notifications, hand-over, locking, file routes); the phone's panes hold what only the phone can set, mostly permissions, each in the pane it serves, with a line saying where the rest is. The permissions are no longer one list at the bottom.
 - **No Screen pane** (mirroring is the computer's), no stepper (the phone has no numeric settings).
-- **The theme is the phone's own.** The computer's theme file can't be read from the phone and the protocol isn't changed, so "custom" and "external" can't follow the computer; the phone offers wallpaper, one colour and its own accent.
+- **The colour follows the computer; light and dark don't.** The phone can't read the computer's theme file, so the computer sends just the seed and tint, whatever its source (desktop picture, system accent, one colour, or a matugen palette's seed); the phone keeps its own light/dark setting, as a phone should. Its own choices (wallpaper, one colour, its own accent) apply with matching off or when the computer has no colour to share.

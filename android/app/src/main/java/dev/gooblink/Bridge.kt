@@ -22,6 +22,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.goob.kit.SharedColour
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -141,6 +142,14 @@ class Store(ctx: Context) {
     var macMediaOnPhone: Boolean
         get() = p.getBoolean("macMediaOnPhone", true)
         set(v) = p.edit().putBoolean("macMediaOnPhone", v).apply()
+    /** The computer's colour (its `theme` message), kept so the app has it before the link is up; null = none. */
+    var computerColour: SharedColour?
+        get() = SharedColour.parse(p.getString("themeSeed", null), p.getBoolean("themeTint", true))
+        set(v) {
+            val e = p.edit()
+            if (v == null) e.remove("themeSeed").remove("themeTint") else e.putString("themeSeed", v.hex).putBoolean("themeTint", v.tint)
+            e.apply()
+        }
 }
 
 /**
@@ -158,6 +167,9 @@ object Bridge : BleLink.Callback {
     val h = Handler(Looper.getMainLooper())
 
     var ui by mutableStateOf(UiState())
+        private set
+    /** The computer's colour as last told (null: it has none, or never said); the screens redraw when it changes. */
+    var computerColour by mutableStateOf<SharedColour?>(null)
         private set
     var listener: NotifListener? = null
 
@@ -193,6 +205,7 @@ object Bridge : BleLink.Callback {
         app = ctx.applicationContext
         store = Store(app)
         ui = UiState(paired = store.key != null, macName = store.macName)
+        computerColour = store.computerColour
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) { sendStatus() }
         }, IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
@@ -351,6 +364,7 @@ object Bridge : BleLink.Callback {
 
     fun forgetMac() {
         store.key = null; store.macName = ""
+        themeFromComputer("", true) // a forgotten computer's colour goes with it
         setUi { it.copy(paired = false, macName = "") }
         link?.drop()
     }
@@ -370,6 +384,14 @@ object Bridge : BleLink.Callback {
         sendWaitingClip()
     }
 
+    /** The computer's suite colour: `seed` "" (or anything not `#rrggbb`) means it has none to share. */
+    fun themeFromComputer(seed: String, tint: Boolean) {
+        val c = SharedColour.parse(seed, tint)
+        if (c == computerColour) return
+        computerColour = c
+        store.computerColour = c
+    }
+
     private fun handle(m: JSONObject) {
         when (m.optString("t")) {
             "ping" -> send(msg("pong"))
@@ -378,6 +400,7 @@ object Bridge : BleLink.Callback {
                 store.macName = name
                 setUi { it.copy(macName = name) }
             }
+            "theme" -> themeFromComputer(m.optString("seed"), m.optBoolean("tint", true))
             "status" -> setUi { it.copy(macBattery = m.optInt("battery", -1), macCharging = m.optBoolean("charging")) }
             "cfg" -> {
                 m.optJSONArray("blocked")?.let { a -> store.blocked = (0 until a.length()).map { a.getString(it) }.toSet() }

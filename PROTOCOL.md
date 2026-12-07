@@ -1,6 +1,20 @@
 # GoobLink protocol: additions
 
-The protocol is the legacy one, unchanged: `the legacy GoobLink checkout/PROTOCOL.md` is the reference, and this app speaks it as it is (tested against its vectors and a simulated phone). This file holds only what is **proposed** on top of it. Nothing here is in the phone app yet.
+The protocol is the legacy one: `the legacy GoobLink checkout/PROTOCOL.md` is the reference, and this app speaks it as it is (tested against its vectors and a simulated phone). This file holds what is added on top of it: one addition both halves of this folder implement (the computer's colours), and one that is only proposed. Each is sent by the computer and ignored by an older phone app (its message handler has no branch for an unknown type), so old and new apps still work together.
+
+## The computer's colours on the phone
+
+**Status: built in both halves here** (desktop `internal/core/theme.go`, phone `Bridge.kt` › `themeFromComputer`); tested against the simulated phone and in unit tests, **never between real devices**. The legacy phone app ignores the message; the legacy Mac app never sends it.
+
+| Message | From | |
+| --- | --- | --- |
+| `theme {seed, tint}` | computer | The suite theme's colour (GoobKit `contracts/theme.md`): `seed` is `#rrggbb` (lower case) and `tint` whether backgrounds take a faint tint of it, which is all `paletteFromSeed` needs. `seed: ""` (with `tint: false`) means "no colour to share: use your own". |
+
+- **When:** every time the link becomes ready, and whenever the seed or tint the computer uses changes (from any Goob app's Appearance pane, or a new desktop picture). A change that leaves both as they were (light/dark, for one) sends nothing.
+- **Never sent:** the appearance (light/dark: the phone keeps following its own setting), the desktop picture, `external.json`'s other roles.
+- **No single seed.** With the colour source `app` ("Each app's own"), or `wallpaper`/`system` before a seed has been found, the computer sends `seed: ""` and the phone goes back to its own choice, just as each desktop app goes back to its own accent. With `external` (a palette from a tool such as matugen) it sends that palette's `seed`; the phone derives every colour from it, so roles the tool set differently from the seed's own (rare: matugen derives them from the same seed) differ on the phone.
+- **The switch on the computer** (Appearance › *Phone app uses these colours*, `phoneTheme`, on by default): off sends `seed: ""` at once and from then on.
+- **On the phone:** the last colour received is kept (with the pairing's other settings), so the app draws it before the link is up next time; `seed: ""`, anything that isn't `#rrggbb`, and forgetting the computer clear it. Appearance › *Match the computer's colours* (on by default) chooses between it and the phone's own colour choice; off, or with nothing received, the phone uses its own choice as before. The colours are made with the `android/goobkit` port of `paletteFromSeed` (tested equal to GoobKit's JavaScript), so phone and computer draw the same accent and tint for the same seed.
 
 ## Proposed: the computer's notifications on the phone
 

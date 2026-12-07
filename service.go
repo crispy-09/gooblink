@@ -2,9 +2,12 @@ package main
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"goobkit/theme"
 
 	"gooblink/internal/core"
 	"gooblink/internal/link"
@@ -20,9 +23,19 @@ type Link struct {
 	sources *media.Sources
 	banners platform.Banners
 	bar     *barFeed
+	// suiteTheme is the shared theme, whose colour the phone app follows.
+	suiteTheme *theme.Service
+	running    atomic.Pointer[core.Core] // the core once it runs, for callbacks from other goroutines
 
 	mu      sync.Mutex
 	pending bool
+}
+
+// themeChanged passes a change of the suite theme to the core, once it runs.
+func (l *Link) themeChanged() {
+	if c := l.running.Load(); c != nil {
+		c.ThemeChanged()
+	}
 }
 
 // changed pushes a fresh snapshot to the windows, at most every 100 ms.

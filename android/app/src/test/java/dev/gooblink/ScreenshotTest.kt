@@ -10,6 +10,7 @@ import dev.goob.kit.Appearance
 import dev.goob.kit.ColourSource
 import dev.goob.kit.GoobAccent
 import dev.goob.kit.GoobSuiteTheme
+import dev.goob.kit.SharedColour
 import dev.goob.kit.SuiteColours
 import dev.goob.kit.ThemeChoice
 import org.junit.Rule
@@ -51,8 +52,8 @@ class ScreenshotTest(private val appearance: Appearance) {
     private val missing = Perms(listener = false, background = false, root = false)
     private val prefs = PhonePrefs(hasGlyph = true)
 
-    private fun shot(name: String, choice: ThemeChoice, content: @Composable () -> Unit) {
-        rule.setContent { GoobSuiteTheme(choice, GoobAccent.Teal, content) }
+    private fun shot(name: String, choice: ThemeChoice, shared: SharedColour? = null, content: @Composable () -> Unit) {
+        rule.setContent { GoobSuiteTheme(choice, GoobAccent.Teal, shared, content) }
         rule.waitForIdle()
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -61,7 +62,7 @@ class ScreenshotTest(private val appearance: Appearance) {
     private fun both(name: String, source: ColourSource = ColourSource.Custom, content: @Composable () -> Unit) {
         // A fixed seed (the suite's blue preset) for "custom", so the pictures don't depend on the test's wallpaper.
         val choice = ThemeChoice(appearance = appearance, source = source, custom = SuiteColours.presets[0].second)
-        shot("$name-${appearance.name.lowercase()}", choice, content)
+        shot("$name-${appearance.name.lowercase()}", choice, content = content)
     }
 
     @Test fun home() = both("home-connected") { HomeScreen(connected, allowed, a) {} }
@@ -78,7 +79,19 @@ class ScreenshotTest(private val appearance: Appearance) {
     @Test fun pairingCode() = both("pairing-code") { PairingPane(pairing, allowed, a, back) }
     @Test fun pairingPaired() = both("pairing-paired") { PairingPane(connected, allowed, a, back) }
     @Test fun appearance() = both("appearance") {
-        AppearancePane(ThemeChoice(source = ColourSource.Custom, custom = SuiteColours.presets[0].second), a, back)
+        AppearancePane(ThemeChoice(source = ColourSource.Custom, custom = SuiteColours.presets[0].second), null, connected, a, back)
+    }
+
+    // The computer's colour (its theme message): a made-up seed, the suite's green preset, untinted on the computer.
+    // The phone's own choice is the blue preset, so a green accent shows the computer's colour won.
+    private val computerGreen = SharedColour(SuiteColours.presets[2].second, tint = false)
+    private fun synced(name: String, content: @Composable () -> Unit) {
+        val choice = ThemeChoice(appearance = appearance, source = ColourSource.Custom, custom = SuiteColours.presets[0].second)
+        shot("$name-${appearance.name.lowercase()}", choice, computerGreen, content)
+    }
+    @Test fun homeSynced() = synced("home-computer-colour") { HomeScreen(connected, allowed, a) {} }
+    @Test fun appearanceSynced() = synced("appearance-computer-colour") {
+        AppearancePane(ThemeChoice(source = ColourSource.Custom, custom = SuiteColours.presets[0].second), computerGreen, connected, a, back)
     }
     @Test fun ownColour() = both("home-own-colour", ColourSource.App) { HomeScreen(connected, allowed, a) {} }
     @Test fun pinkSeed() {

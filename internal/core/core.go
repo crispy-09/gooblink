@@ -71,6 +71,9 @@ type Config struct {
 	// Held says why GoobLink must keep off the phone now ("" when it needn't): the legacy app running.
 	Held  func() string
 	Media MediaSource // nil: no music on the computer
+	// Theme, when set, is the suite theme's colour now, sent to the phone (phoneTheme); the app calls
+	// ThemeChanged when it changes.
+	Theme func() SuiteColour
 	// Folders: temporary files (copied pictures, photos), app icons from the phone.
 	Temp, Icons string
 	// Addresses for file transfers (nil: every network address).
@@ -158,6 +161,7 @@ type Core struct {
 	media     mediaState
 	direct    directLink
 	adbAnswer chan proto.Msg
+	themeSent string // the colours the phone was last told on this connection
 	photos    map[string]chan photoAnswer
 }
 
@@ -302,6 +306,8 @@ func (c *Core) SettingChanged(key string) {
 		c.resendMedia()
 	case "quietPhoneAtMac":
 		c.updateQuiet()
+	case "phoneTheme":
+		c.sendTheme(false)
 	}
 }
 
@@ -319,6 +325,7 @@ func (c *Core) stateChanged(s link.State) {
 		// Again here: the one sent during pairing arrives before the phone accepts messages.
 		c.send(proto.M("hi", "name", c.cfg.System.ComputerName(), "v", 1))
 		c.send(c.forPhone())
+		c.sendTheme(true)
 		c.mu.Lock()
 		c.s.ComputerBat = -2 // forces the next status out
 		c.mu.Unlock()

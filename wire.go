@@ -159,6 +159,12 @@ func start(app *application.App, settings *Settings, ns *notifications.Notificat
 	svc.banners = cfg.Banners
 	svc.app = app
 	cfg.Announce = func(a core.Announcement) { svc.bar.announce(a) }
+	if svc.suiteTheme != nil {
+		cfg.Theme = func() core.SuiteColour {
+			s := svc.suiteTheme.Get()
+			return core.SuiteColour{Seed: s.Seed, Tint: s.Tint}
+		}
+	}
 	c := core.New(cfg)
 	svc.core = c
 	settings.onChange = c.SettingChanged
@@ -180,6 +186,7 @@ func start(app *application.App, settings *Settings, ns *notifications.Notificat
 	ctx := context.Background()
 	svc.sources.Run(ctx)
 	c.Start(ctx)
+	svc.running.Store(c)
 	go func() {
 		for range time.Tick(time.Second) {
 			svc.changed() // positions and countdowns move on

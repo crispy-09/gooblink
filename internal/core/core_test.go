@@ -231,8 +231,18 @@ type rig struct {
 	clip  *clipboard
 	scr   *screen
 	media *media
+	theme *suiteTheme
 	dl    string
 }
+
+// suiteTheme stands in for the shared theme file (GoobKit's go/theme).
+type suiteTheme struct {
+	mu sync.Mutex
+	c  core.SuiteColour
+}
+
+func (s *suiteTheme) get() core.SuiteColour { s.mu.Lock(); defer s.mu.Unlock(); return s.c }
+func (s *suiteTheme) set(c core.SuiteColour) { s.mu.Lock(); s.c = c; s.mu.Unlock() }
 
 func newRig(t *testing.T, set map[string]any) *rig {
 	t.Helper()
@@ -243,7 +253,7 @@ func newRigWith(t *testing.T, set map[string]any, opt phonesim.Options, wifi pla
 	t.Helper()
 	key := proto.Random(32)
 	r := &rig{phone: phonesim.New(opt), prefs: core.NewMemPrefs(), notes: &notifier{},
-		clip: &clipboard{seq: 1}, scr: &screen{}, media: newMedia(), dl: t.TempDir()}
+		clip: &clipboard{seq: 1}, scr: &screen{}, media: newMedia(), theme: &suiteTheme{c: core.SuiteColour{Seed: "#3a6ea5", Tint: true}}, dl: t.TempDir()}
 	r.phone.SetKey(key)
 	for k, v := range set {
 		r.prefs.Set(k, v)
@@ -259,6 +269,7 @@ func newRigWith(t *testing.T, set map[string]any, opt phonesim.Options, wifi pla
 		ClipEvery: 50 * time.Millisecond,
 		WiFi:      wifi,
 		Mirror:    firstOr(mirrorer),
+		Theme:     r.theme.get,
 	})
 	r.prefs.On = r.c.SettingChanged
 	ctx, cancel := context.WithCancel(context.Background())

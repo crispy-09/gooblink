@@ -1,7 +1,8 @@
 // The suite theme on the phone (GoobKit's contracts/theme.md, and android/README.md there): light or dark, and the
 // colour, turned into GoobKit's colours with the same paletteFromSeed as the desktop apps. The phone can't read the
-// computer's theme file; its "from the wallpaper" is the colour Android itself took from the phone's wallpaper (or
-// the one picked in Wallpaper & style), so phone and computer match when their pictures do.
+// computer's theme file, but an app that talks to the computer can be told its seed and tint (a SharedColour); with
+// `matchShared` that colour wins over the phone's own choice. Without one, "from the wallpaper" is the colour Android
+// itself took from the phone's wallpaper (or the one picked in Wallpaper & style).
 
 package dev.goob.kit
 
@@ -26,7 +27,23 @@ data class ThemeChoice(
     val source: ColourSource = ColourSource.Wallpaper,
     val custom: Int = SuiteColours.presets[0].second,
     val tint: Boolean = true,
+    /** Use the colour shared by the computer, when there is one, instead of `source`, `custom` and `tint`. */
+    val matchShared: Boolean = true,
 )
+
+/** The suite theme's seed and background tint as another device (the computer) uses them. */
+data class SharedColour(val seed: Int, val tint: Boolean) {
+    /** The seed as the theme file writes it, `#rrggbb` in lower case. */
+    val hex: String get() = "#%06x".format(seed and 0xFFFFFF)
+
+    companion object {
+        private val HEX = Regex("^#[0-9a-fA-F]{6}$")
+
+        /** From `#rrggbb` (either case); null for anything else, including "" (no shared colour). */
+        fun parse(seed: String?, tint: Boolean): SharedColour? =
+            if (seed != null && HEX.matches(seed)) SharedColour(0xFF000000.toInt() or seed.substring(1).toInt(16), tint) else null
+    }
+}
 
 object SuiteColours {
     /** GoobKit's preset colours (ui/src/lib/suitetheme.svelte.js, presetColours), with their names. */
@@ -42,14 +59,15 @@ object SuiteColours {
     } catch (e: Exception) { null }
 
     /** GoobKit's colours for a choice: the fixed tokens, with the palette made from the seed laid over them. */
-    fun colors(choice: ThemeChoice, dark: Boolean, wallpaper: Int?, appAccent: GoobAccent): GoobColors {
+    fun colors(choice: ThemeChoice, dark: Boolean, wallpaper: Int?, appAccent: GoobAccent, shared: SharedColour? = null): GoobColors {
         val base = if (dark) goobDarkColors(appAccent) else goobLightColors(appAccent)
-        val seed = when (choice.source) {
+        val use = shared?.takeIf { choice.matchShared }
+        val seed = use?.seed ?: when (choice.source) {
             ColourSource.Wallpaper -> wallpaper
             ColourSource.Custom -> choice.custom
             ColourSource.App -> null
         } ?: return base
-        val p = PaletteFromSeed.of(seed, choice.tint)
+        val p = PaletteFromSeed.of(seed, use?.tint ?: choice.tint)
         val r = if (dark) p.dark else p.light
         return base.copy(
             accent = Color(r.accent), accentText = Color(r.accentText), bg = Color(r.bg), surface = Color(r.surface),
@@ -70,19 +88,23 @@ class ThemeStore(ctx: Context) {
         source = runCatching { ColourSource.valueOf(p.getString("source", null)!!) }.getOrDefault(ColourSource.Wallpaper),
         custom = p.getInt("custom", SuiteColours.presets[0].second),
         tint = p.getBoolean("tint", true),
+        matchShared = p.getBoolean("matchShared", true),
     )
 
     fun update(f: (ThemeChoice) -> ThemeChoice) {
         val c = f(choice)
         choice = c
         p.edit().putString("appearance", c.appearance.name).putString("source", c.source.name)
-            .putInt("custom", c.custom).putBoolean("tint", c.tint).apply()
+            .putInt("custom", c.custom).putBoolean("tint", c.tint).putBoolean("matchShared", c.matchShared).apply()
     }
 }
 
-/** Wraps the UI in the suite's colours for `choice`; `appAccent` is the app's own (GoobLink: teal). */
+/**
+ * Wraps the UI in the suite's colours for `choice`; `appAccent` is the app's own (GoobLink: teal), `shared` the
+ * computer's colour when one is known. A new `shared` redraws at once.
+ */
 @Composable
-fun GoobSuiteTheme(choice: ThemeChoice, appAccent: GoobAccent, content: @Composable () -> Unit) {
+fun GoobSuiteTheme(choice: ThemeChoice, appAccent: GoobAccent, shared: SharedColour? = null, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val dark = when (choice.appearance) {
         Appearance.System -> isSystemInDarkTheme()
@@ -90,6 +112,6 @@ fun GoobSuiteTheme(choice: ThemeChoice, appAccent: GoobAccent, content: @Composa
         Appearance.Dark -> true
     }
     val wallpaper = remember(LocalConfiguration.current) { SuiteColours.wallpaperSeed(ctx) }
-    val colors = remember(choice, dark, wallpaper, appAccent) { SuiteColours.colors(choice, dark, wallpaper, appAccent) }
+    val colors = remember(choice, dark, wallpaper, appAccent, shared) { SuiteColours.colors(choice, dark, wallpaper, appAccent, shared) }
     GoobTheme(colors, content)
 }

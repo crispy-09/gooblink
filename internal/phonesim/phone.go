@@ -903,6 +903,8 @@ func (p *Phone) handle(m proto.Msg) {
 		}
 	case "mac_snap":
 		p.rec.MacSnap = m
+	case "theme":
+		// The computer's colour: the phone app keeps it and redraws (Bridge.kt); nothing goes back.
 	case "adb_info":
 		// Continuity.kt: the Wireless debugging port (0 when off, and always off on mobile data); with open, a
 		// rooted phone with no such port opens adb on 5555 on its own network.

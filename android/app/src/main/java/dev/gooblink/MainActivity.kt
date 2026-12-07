@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity(), Actions {
         theme = ThemeStore(this)
         prefs = readPrefs()
         setContent {
-            GoobSuiteTheme(theme.choice, GoobAccent.Teal) {
+            GoobSuiteTheme(theme.choice, GoobAccent.Teal, Bridge.computerColour) {
                 val dark = GoobTheme.colors.isDark
                 LaunchedEffect(dark) {
                     val bars = if (dark) SystemBarStyle.dark(AColor.TRANSPARENT) else SystemBarStyle.light(AColor.TRANSPARENT, AColor.TRANSPARENT)
@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity(), Actions {
             Screen.Continuity -> ContinuityPane(ui, perms, this, back)
             Screen.Files -> FilesPane(perms, prefs, this, back)
             Screen.Pairing -> PairingPane(ui, perms, this, back)
-            Screen.Appearance -> AppearancePane(theme.choice, this, back)
+            Screen.Appearance -> AppearancePane(theme.choice, Bridge.computerColour, ui, this, back)
         }
     }
 

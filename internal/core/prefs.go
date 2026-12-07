@@ -31,6 +31,8 @@ var Defaults = map[string]any{
 	"menuRing": true, "menuDND": true, "menuLock": true, "menuFiles": true, "menuScreenshot": true, "menuCamera": true, "menuHotspot": false, "touchBar": true, "allowDial": false, "menuScreen": true, "mirror": true, "mirrorQuality": "balanced", "menuMusic": true,
 	// remembered
 	"phoneName": "",
+	// appearance
+	"phoneTheme": true, // the phone app takes this computer's colour (PROTOCOL.md)
 }
 
 // MemPrefs is a Prefs in memory (tests, and the simulator).

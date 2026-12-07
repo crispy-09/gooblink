@@ -2,7 +2,7 @@
 
 Links an Android phone and a computer over Bluetooth LE: the phone's notifications (reply, buttons, dismiss), music both ways with hand-over, clipboard both ways, files and pictures both ways, the phone's battery and signal, ringing it, its Do Not Disturb, and locking the computer when the phone leaves.
 
-This folder is the **new GoobLink**: one Go codebase for macOS, Windows and Linux, drawn with [Wails](https://v3.wails.io) and GoobKit, that speaks **the legacy protocol unchanged**, and, in `android/`, the phone app, copied from the legacy repo and redrawn on GoobKit's look with the same protocol and behaviour (`android/README.md`). The phone still runs the legacy build from `the legacy GoobLink checkout/android`, and the legacy Mac app (`the legacy GoobLink checkout/mac`, Swift) is what the user runs every day; nothing here has replaced either yet.
+This folder is the **new GoobLink**: one Go codebase for macOS, Windows and Linux, drawn with [Wails](https://v3.wails.io) and GoobKit, that speaks **the legacy protocol** (plus the small additions in `PROTOCOL.md`, which an older phone app ignores), and, in `android/`, the phone app, copied from the legacy repo and redrawn on GoobKit's look with the same protocol and behaviour, plus one addition: it takes the computer's colours (`android/README.md`). The phone still runs the legacy build from `the legacy GoobLink checkout/android`, and the legacy Mac app (`the legacy GoobLink checkout/mac`, Swift) is what the user runs every day; nothing here has replaced either yet.
 
 **Status (second milestone):** the core, the features, the app, screen mirroring, the command line and GoobLink's GoobBar plugin are written and tested against a **simulated phone** on macOS (the plugin also in a preview copy of GoobBar). **It has not been connected to the real phone**: that was off limits while the legacy app holds the link (see "Not yet tried"). Windows and Linux are **built, not run**.
 
@@ -24,7 +24,7 @@ This folder is the **new GoobLink**: one Go codebase for macOS, Windows and Linu
 | `internal/media` | GoobLink as a consumer of media sources (GoobKit's contract): finds the running sources, follows what they play and their queue, commands, artwork, hand-over with `playItems`. | GoobKit's server in-process; and signed, with real programs: **GoobBar's GoobTestSource** (state, queue, artwork, a hand-over it answered "none of these songs") and **GoobMusic** (connected and read its state). |
 | `internal/platform` | What differs per system (see below). | macOS: clipboard change count, idle time, front app, battery, keychain write/read/delete under a test service, Accessibility check, Wi-Fi address. Lock screen and the Wi-Fi join **not run** (they lock the screen and take the computer off its Wi-Fi). |
 | `main.go`, `tray.go`, `service.go`, `wire.go`, `frontend/` | The app: menu bar panel and window on GoobKit, the suite theme, bindings for the frontend. From GoobKit's template. | Run against the simulated phone; every pane and the panel screenshotted. |
-| `android/` | The phone app (`dev.gooblink`, Kotlin and Compose): the legacy app's protocol and features unchanged, its screens rebuilt on `android/goobkit` (GoobKit's tokens and `paletteFromSeed` in Kotlin) in the desktop's order: the computer, then General … Appearance. Same application id and signing as the legacy build, so it installs over it and keeps the pairing. `android/docs/design.md`. | Built; unit tests (protocol vectors, the palette against GoobKit's JavaScript: all equal), lint; every screen drawn light and dark under Robolectric. **Not run on a phone or emulator** (no emulator on this Mac; the user's phone must not be touched). |
+| `android/` | The phone app (`dev.gooblink`, Kotlin and Compose): the legacy app's protocol and features, plus the computer's colours (`theme`, `PROTOCOL.md`), its screens rebuilt on `android/goobkit` (GoobKit's tokens and `paletteFromSeed` in Kotlin) in the desktop's order: the computer, then General … Appearance. Same application id and signing as the legacy build, so it installs over it and keeps the pairing. `android/docs/design.md`. | Built; unit tests (protocol vectors, the palette against GoobKit's JavaScript: all equal, the computer's colour kept, cleared and winning over the phone's own choice), lint; every screen drawn light and dark under Robolectric. **Not run on a phone or emulator** (no emulator on this Mac; the user's phone must not be touched). |
 
 ### The app
 
@@ -62,6 +62,10 @@ Design changes from the legacy panes, and why:
 | Media sources | GoobKit `mediasource` (App Group folder, code signatures) | GoobKit `mediasource` (written, not run there) | the same |
 
 Plans for the stubs are written beside them in `internal/platform/other.go`, `windows.go` and `linux.go`.
+
+### The computer's colours on the phone
+
+The phone app draws itself in the suite's colour: the computer sends the theme's seed and tint (`theme`, `PROTOCOL.md`) when the link becomes ready and whenever they change, and the phone derives its palette with the same `paletteFromSeed` (light or dark stays the phone's own). The switch here is Settings › Appearance › *Phone app uses these colours* (on by default), below GoobKit's Appearance settings; the phone has its own, *Match the computer's colours*. With "Each app's own" the phone keeps its own colour. Tested against the simulated phone (`internal/core/theme_test.go`) and, on the phone's side, in unit and Robolectric tests; never between real devices.
 
 ### Proposed: the computer's notifications on the phone
 
