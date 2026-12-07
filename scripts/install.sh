@@ -242,7 +242,8 @@ if [ "$OS" = Darwin ]; then
 		need "the Xcode command line tools: xcode-select --install"
 	fi
 else
-	command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || need "a C compiler (gcc) and pkg-config: see the packages below"
+	command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1 || need "a C compiler (gcc or clang; without one Wails tries to build in Docker instead):
+      Debian, Ubuntu: sudo apt install build-essential   Fedora: sudo dnf install gcc   Arch: sudo pacman -S --needed base-devel"
 	if ! command -v pkg-config >/dev/null 2>&1; then
 		need "pkg-config and the GTK 3 / WebKitGTK 4.1 development packages:
       Debian, Ubuntu:  sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
@@ -389,7 +390,7 @@ if [ "$SIGNED" = adhoc ]; then
 fi
 if [ "$OS" = Linux ]; then
 	say ""
-	say "On Linux GoobLink is built but has never been run by its author: see README, \"Status\"."
+	say "GoobLink on Linux had not been built with its window or run by its author: see README, \"Status\"."
 	say "Clipboard sync needs wl-clipboard (Wayland) or xclip (X11); Bluetooth needs BlueZ running."
 fi
 say ""

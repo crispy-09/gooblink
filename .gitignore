@@ -25,3 +25,12 @@ android/goobkit/build/
 
 # The owner's working notes for coding assistants: local only.
 CLAUDE.md
+
+# Local editor and assistant settings
+.claude/settings.local.json
+.vscode/
+.idea/
+
+# Made by the Linux build
+build/linux/GoobLink.desktop
+build/linux/appimage/
