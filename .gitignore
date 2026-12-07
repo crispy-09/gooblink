@@ -22,3 +22,6 @@ android/**/*.iml
 *.keystore
 google-services.json
 android/goobkit/build/
+
+# The owner's working notes for coding assistants: local only.
+CLAUDE.md
