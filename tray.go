@@ -1,12 +1,15 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
+	"fmt"
 	"runtime"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"gooblink/internal/link"
 )
 
 // Tray icons: a template image on macOS (drawn black, the menu bar tints it), a coloured one elsewhere.
@@ -16,6 +19,30 @@ var trayTemplateIcon []byte
 
 //go:embed build/tray/tray.png
 var trayIcon []byte
+
+// The menu bar phone at each battery level (GoobKit's tools/icons/make.py): 000…100 in tens, each also
+// "-charging", and "away" (dim, struck through) while the phone isn't linked. Template images, macOS only.
+//
+//go:embed build/tray/battery/*.png
+var batteryIcons embed.FS
+
+// batteryIcon is the name of the menu bar image for this state: "" for the plain mark (the switch is off, or the
+// link is up and the phone hasn't said its battery yet).
+func batteryIcon(on, ready bool, level int, charging bool) string {
+	switch {
+	case !on:
+		return ""
+	case !ready:
+		return "away"
+	case level < 0:
+		return ""
+	}
+	name := fmt.Sprintf("%03d", min(100, (level+5)/10*10))
+	if charging {
+		name += "-charging"
+	}
+	return name
+}
 
 const (
 	panelWidth  = 340
@@ -30,6 +57,26 @@ type Tray struct {
 	panel      *application.WebviewWindow // macOS only
 	mainWindow *application.WebviewWindow
 	visible    bool
+	icon       string // the battery image shown ("": the plain mark)
+}
+
+// showBattery puts the phone's battery in the menu bar icon (the "trayBattery" switch; macOS).
+func (t *Tray) showBattery(on bool, v View) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	name := batteryIcon(on, v.Link.Phase == link.PhaseReady, v.Battery, v.Charging)
+	if name == t.icon {
+		return
+	}
+	t.icon = name
+	img := trayTemplateIcon
+	if name != "" {
+		if b, err := batteryIcons.ReadFile("build/tray/battery/" + name + ".png"); err == nil {
+			img = b
+		}
+	}
+	application.InvokeAsync(func() { t.tray.SetTemplateIcon(img) })
 }
 
 func setupTray(app *application.App, mainWindow *application.WebviewWindow, settings *Settings) *Tray {
@@ -81,12 +128,26 @@ func setupTray(app *application.App, mainWindow *application.WebviewWindow, sett
 		}()
 	}
 
-	// The "Show in menu bar" switch (key "tray", on by default).
+	// The "Show in menu bar" switch (key "tray", on by default), and the battery in the icon ("trayBattery").
 	t.setVisible(settings.Bool("tray", true))
+	var last View
+	app.Event.On("link:changed", func(e *application.CustomEvent) {
+		if v, ok := e.Data.(View); ok {
+			last = v
+			t.showBattery(settings.Bool("trayBattery", true), v)
+		}
+	})
 	app.Event.On("settings:changed", func(e *application.CustomEvent) {
-		if ch, ok := e.Data.(map[string]any); ok && ch["key"] == "tray" {
-			on, _ := ch["value"].(bool)
+		ch, ok := e.Data.(map[string]any)
+		if !ok {
+			return
+		}
+		on, _ := ch["value"].(bool)
+		switch ch["key"] {
+		case "tray":
 			t.setVisible(on)
+		case "trayBattery":
+			t.showBattery(on, last)
 		}
 	})
 	return t

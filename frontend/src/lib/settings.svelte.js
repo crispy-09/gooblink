@@ -7,6 +7,7 @@ import { Settings } from '../../bindings/gooblink/index.js'
 // Mirrors core.Defaults (internal/core/prefs.go): the core reads the same keys from the same file.
 export const defaults = {
   tray: true, // show the menu bar / tray icon
+  trayBattery: true, // macOS: the phone's battery in that icon
   // notifications
   mirrorNotifs: true, notifSound: true, skipSilent: true, syncDismiss: true, hideContent: false,
   quietWhenPhoneDND: true, skipMacCopies: true, blocked: [], showCodes: true,

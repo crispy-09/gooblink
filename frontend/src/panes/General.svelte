@@ -26,6 +26,11 @@
     <SettingsRow title={mac ? 'Show in the menu bar' : 'Show in the tray'}>
       <Switch checked={settings.tray} onchange={(on) => setSetting('tray', on)} />
     </SettingsRow>
+    {#if mac}
+      <SettingsRow title="Phone's battery in the icon" description="The phone in the icon fills with its battery level, with a bolt while it charges; struck through while the phone is away.">
+        <Switch checked={settings.trayBattery} disabled={!settings.tray} onchange={(on) => setSetting('trayBattery', on)} />
+      </SettingsRow>
+    {/if}
   </SettingsGroup>
 
   <SettingsGroup title={mac ? 'Buttons in the menu bar panel' : 'Buttons'} footer="Each shows as a round button; hover over one for its name.">

@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">
-  <!-- Placeholder mark: a rounded square with a dot. Each app replaces it with its own. -->
-  <rect x="2.25" y="2.25" width="13.5" height="13.5" rx="4.5" fill="none" stroke="#000" stroke-width="1.6"/>
-  <circle cx="9" cy="9" r="2.6" fill="#000"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><rect x="4.75" y="1.25" width="8.5" height="15.5" rx="2.4" fill="none" stroke="#000" stroke-width="1.5"/><circle cx="7.6225000000000005" cy="8.02" r="0.348" fill="#000"/><circle cx="10.3775" cy="8.02" r="0.348" fill="#000"/><path d="M7.84,8.889999999999999 q0.58,0.899 1.16,0 q0.58,0.899 1.16,0" fill="none" stroke="#000" stroke-width="0.609" stroke-linecap="round" stroke-linejoin="round"/></svg>
