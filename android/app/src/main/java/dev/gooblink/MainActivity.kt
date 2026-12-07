@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity(), Actions {
         computerMusicHere = Bridge.store.macMediaOnPhone,
         autoClip = Bridge.store.autoClip,
         glyph = Bridge.store.glyph,
+        askBeforeSharing = Bridge.store.askBeforeSharing,
         hasGlyph = android.os.Build.MANUFACTURER.equals("Nothing", ignoreCase = true),
     )
 
@@ -128,7 +129,7 @@ class MainActivity : ComponentActivity(), Actions {
     override fun openBackgroundSettings() =
         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
 
-    override fun sendClipboard() = startActivity(Intent(this, ClipActivity::class.java))
+    override fun sendClipboard() = startActivity(Intent(this, ClipStopOver::class.java))
     override fun lockComputer() = Bridge.lockMac()
     override fun musicToComputer() = Bridge.handoff("mac")
     override fun musicToPhone() = Bridge.handoff("phone")
@@ -153,6 +154,9 @@ class MainActivity : ComponentActivity(), Actions {
     }
     override fun setGlyph(on: Boolean) {
         Bridge.store.glyph = on; prefs = prefs.copy(glyph = on)
+    }
+    override fun setAskBeforeSharing(on: Boolean) {
+        Bridge.store.askBeforeSharing = on; prefs = prefs.copy(askBeforeSharing = on)
     }
     override fun setTheme(f: (ThemeChoice) -> ThemeChoice) = theme.update(f)
 

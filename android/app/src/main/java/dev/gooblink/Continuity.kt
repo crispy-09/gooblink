@@ -71,40 +71,6 @@ object Links {
         Regex("https?://[^\\s<>\"']+").find(text ?: "")?.value?.trimEnd('.', ',', ')', ';')
 }
 
-/** "Open on Mac" in the share sheet. */
-class OpenOnMacActivity : Activity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val url = Links.firstUrl(intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)) ?: intent?.dataString?.takeIf { it.startsWith("http") }
-        val msg = when {
-            !Bridge.ui.ready -> "Your Mac isn't connected"
-            url == null -> "No web address in that"
-            else -> { Bridge.send(Bridge.msg("open").put("url", Links.atYouTubePosition(url))); "Opening on Mac" }
-        }
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-        finish()
-    }
-}
-
-/** "Send File to Mac" in the share sheet, for one file or several. */
-class SendFileActivity : Activity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val uris = when (intent?.action) {
-            Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
-            Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-            else -> emptyList()
-        }
-        val msg = when {
-            !Bridge.ui.ready -> "Your Mac isn't connected"
-            uris.isEmpty() -> "Nothing to send"
-            else -> { uris.forEach { Transfers.offer(it, intent.type) }; if (uris.size == 1) "Sending to Mac" else "Sending ${uris.size} files to Mac" }
-        }
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-        finish()
-    }
-}
-
 /**
  * Files go over Wi-Fi: the Mac listens, this phone connects, and each file is encrypted with a key the Mac sent
  * over the Bluetooth link. A file is cut into pieces, each sealed and sent with its length; an empty piece ends it.
@@ -222,7 +188,8 @@ object Transfers {
 
     // phone → Mac
 
-    fun offer(uri: Uri, type: String?, tag: String? = null) {
+    /** `held`: the file already open (a share checked it), used as it is instead of opening the address again. */
+    fun offer(uri: Uri, type: String?, tag: String? = null, held: android.os.ParcelFileDescriptor? = null) {
         val ctx = Bridge.app
         var name = "From phone"; var size = -1L
         try {
@@ -233,7 +200,7 @@ object Transfers {
         // The grant to read the file ends with the share sheet's activity, so the file is kept open through a copy of the grant.
         try { ctx.grantUriPermission(ctx.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
         val id = UUID.randomUUID().toString().uppercase()
-        val held = try { ctx.contentResolver.openFileDescriptor(uri, "r") } catch (e: Exception) { null }
+        val held = held ?: try { ctx.contentResolver.openFileDescriptor(uri, "r") } catch (e: Exception) { null }
         if (held == null) { note("Couldn't read $name"); return }
         // Not every app that shares a file says how big it is; the open file does.
         if (size < 0) size = try { held.statSize } catch (e: Exception) { -1 }

@@ -24,7 +24,7 @@ import java.io.File
 
 /**
  * Draws every screen with made-up state, light and dark, into app/build/screenshots (or -Dscreenshots=<folder>),
- * so the look can be checked without a phone; also the Forget dialog, and a small phone (320 dp) at 200 % font size. Nothing here talks to Bridge or Bluetooth.
+ * so the look can be checked without a phone; also the Forget dialog and the share confirmation, and a small phone (320 dp) at 200 % font size. Nothing here talks to Bridge or Bluetooth.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -84,6 +84,13 @@ class ScreenshotTest(private val appearance: Appearance) {
     @Test fun pairingWaiting() = both("pairing-waiting") { PairingPane(UiState(pairing = true), allowed, a, back) }
     @Test fun pairingUnpaired() = both("pairing-unpaired") { PairingPane(fresh, Perms(bluetooth = false), a, back) }
     @Test fun forgetDialog() = both("dialog-forget", dialog = true) { ForgetDialog({}, {}) }
+    @Test fun shareText() = both("dialog-share-text", dialog = true) {
+        ShareSheet(Outgoing.Text("Meeting notes\nBring the second draft\nRoom 4 at three\nAnd the rest"), {}, {})
+    }
+    @Test fun shareLink() = both("dialog-share-link", dialog = true) { ShareSheet(Outgoing.Link("https://example.com/an/article?id=42"), {}, {}) }
+    @Test fun shareFiles() = both("dialog-share-files", dialog = true) {
+        ShareSheet(Outgoing.Files(listOf("IMG_0001.jpg", "IMG_0002.jpg", "Report.pdf", "Scan.png", "Notes.txt", "Clip.mp4", "Song.m4a")), {}, {})
+    }
     @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi", fontScale = 2f) fun homeLargeFont() = large("home-large-font") { HomeScreen(connected, allowed, a) {} }
     @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi", fontScale = 2f) fun homeUnpairedLargeFont() = large("home-unpaired-large-font") { HomeScreen(fresh, Perms(bluetooth = false), a) {} }
     @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi", fontScale = 2f) fun appearanceLargeFont() = large("appearance-large-font") {

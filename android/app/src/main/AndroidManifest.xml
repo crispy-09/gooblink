@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The share confirmation hides other apps' overlays while it asks (Share.kt). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- Files go to and from the Mac over Wi-Fi (the Mac listens, the phone connects). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Optional: calls started from the Mac are placed straight away. Without it the dialler opens with the number filled in. -->
@@ -46,7 +48,8 @@
             </intent-filter>
         </activity>
 
-        <!-- "Send to Mac" in the share sheet, and the clipboard tile's stop-over (the clipboard can only be read by a focused window). -->
+        <!-- The share sheet's targets ("Send to Computer", "Open on Computer", "Send File to Computer") are exported, so any
+             app can start them: each checks what it was given and asks before anything goes (Share.kt). -->
         <activity
             android:name=".ClipActivity"
             android:excludeFromRecents="true"
@@ -61,6 +64,15 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- The clipboard tile's and the clipboard service's stop-over (the clipboard can only be read by a focused window). Not exported. -->
+        <activity
+            android:name=".ClipStopOver"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
             android:name=".BridgeService"

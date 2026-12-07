@@ -107,6 +107,7 @@ data class PhonePrefs(
     val computerMusicHere: Boolean = true,
     val autoClip: Boolean = true,
     val glyph: Boolean = true,
+    val askBeforeSharing: Boolean = true,
     val hasGlyph: Boolean = false,
 )
 
@@ -136,6 +137,7 @@ interface Actions {
     fun setComputerMusicHere(on: Boolean) {}
     fun setAutoClip(on: Boolean) {}
     fun setGlyph(on: Boolean) {}
+    fun setAskBeforeSharing(on: Boolean) {}
     fun setTheme(f: (ThemeChoice) -> ThemeChoice) {}
 }
 
@@ -396,6 +398,10 @@ fun FilesPane(perms: Perms, prefs: PhonePrefs, a: Actions, back: () -> Unit) = G
         if (prefs.hasGlyph) SwitchRow("File progress on the Glyph Matrix", prefs.glyph, a::setGlyph,
             description = "A ring on the back fills as a file crosses.")
         else SettingsRow("Files from the computer", "Saved in Downloads.")
+    }
+    SettingsGroup(title = "Sharing to the computer") {
+        SwitchRow("Ask before sending to the computer", prefs.askBeforeSharing, a::setAskBeforeSharing,
+            description = "Shows what another app shared (text, a link, files) with Send and Cancel before it goes.")
     }
     SettingsGroup(title = "Away from shared Wi-Fi",
         footer = "Only on a rooted phone: allow GoobLink in your root manager (KernelSU, Magisk), then check again.") {

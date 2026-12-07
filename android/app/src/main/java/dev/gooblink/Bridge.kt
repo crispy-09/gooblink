@@ -135,6 +135,10 @@ class Store(ctx: Context) {
     var autoClip: Boolean
         get() = p.getBoolean("autoClip", true)
         set(v) = p.edit().putBoolean("autoClip", v).apply()
+    /** Text, links and files shared to GoobLink are shown with Send and Cancel before they go (Share.kt). */
+    var askBeforeSharing: Boolean
+        get() = p.getBoolean("askBeforeSharing", true)
+        set(v) = p.edit().putBoolean("askBeforeSharing", v).apply()
     /** File progress on the Glyph Matrix (Nothing phones). */
     var glyph: Boolean
         get() = p.getBoolean("glyph", true)

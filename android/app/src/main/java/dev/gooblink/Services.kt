@@ -182,21 +182,14 @@ object Ringer {
 }
 
 /**
- * Sends text to the Mac's clipboard: shared text ("Send to Mac" in the share sheet), or the phone's clipboard
- * when opened by the tile or the app. Android only lets a focused window read the clipboard, hence an activity.
+ * Sends the phone's clipboard to the computer when opened by the tile or the app's button, or (ACTION_AUTO) after
+ * the clipboard service noticed a copy. Android only lets a focused window read the clipboard, hence an activity.
+ * Not exported: other apps can't open it. Shared text comes through ClipActivity (Share.kt) instead.
  */
-class ClipActivity : Activity() {
+class ClipStopOver : Activity() {
     private var done = false
 
     companion object { const val ACTION_AUTO = "dev.gooblink.AUTO_CLIP" }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        if (intent?.action == Intent.ACTION_SEND) {
-            done = true
-            deliver(intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
-        }
-    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -212,21 +205,18 @@ class ClipActivity : Activity() {
                 val mime = (0 until clip.description.mimeTypeCount).map { clip.description.getMimeType(it) }.firstOrNull { it.startsWith("image/") }
                 // A copied picture goes over as a file (when the two are on one network); anything else as text.
                 if (item.text.isNullOrBlank() && uri != null && mime != null) {
-                    if (uri.authority != "dev.gooblink.files") Transfers.offer(uri, mime, tag = "clip")
+                    if (ShareRules.uriAllowed(uri, ownAuthorities(this))) Transfers.offer(uri, mime, tag = "clip")
                 } else Bridge.sendClipAuto(item.text)
             }
             finish()
             overridePendingTransition(0, 0)
             return
         }
-        deliver(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this))
-    }
-
-    private fun deliver(text: CharSequence?) {
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
         val msg = when {
-            !Bridge.ui.ready -> "Your Mac isn't connected"
+            !Bridge.ui.ready -> "Your computer isn't connected"
             text.isNullOrEmpty() -> "Nothing to send"
-            Bridge.sendClip(text) -> "Sent to Mac"
+            Bridge.sendClip(text) -> "Sent to the computer"
             else -> "Couldn't send"
         }
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -237,7 +227,7 @@ class ClipActivity : Activity() {
 /** Quick Settings tile: phone clipboard → Mac. */
 class ClipTile : TileService() {
     override fun onClick() {
-        val i = Intent(this, ClipActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val i = Intent(this, ClipStopOver::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivityAndCollapse(PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE))
     }
 }
@@ -355,7 +345,7 @@ class ClipWatcher : android.accessibilityservice.AccessibilityService() {
      */
     private fun readClipboard() {
         try {
-            startActivity(Intent(this, ClipActivity::class.java).setAction(ClipActivity.ACTION_AUTO)
+            startActivity(Intent(this, ClipStopOver::class.java).setAction(ClipStopOver.ACTION_AUTO)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
         } catch (e: Exception) { Log.w("GoobLink", "clipboard stop-over: $e") }
     }

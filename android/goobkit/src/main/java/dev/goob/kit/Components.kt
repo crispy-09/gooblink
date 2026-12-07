@@ -439,13 +439,14 @@ fun Notice(text: String, tone: NoticeTone = NoticeTone.Info, action: String? = n
 
 /**
  * A dialog as the desktop's: on --raised with a thin outline and the card radius, title, text, and its actions at
- * the bottom right (the main one last).
+ * the bottom right (the main one last). `content`, when given, goes between the text and the actions.
  */
 @Composable
 fun GoobDialog(
     title: String,
     text: String,
     onDismiss: () -> Unit,
+    content: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val c = GoobTheme.colors
@@ -457,6 +458,7 @@ fun GoobDialog(
         ) {
             Text(title, Modifier.padding(end = GoobSpacing.s4).semantics { heading() }, style = GoobType.xl.copy(fontSize = 20.sp, lineHeight = 26.sp), color = c.text)
             Text(text, Modifier.padding(end = GoobSpacing.s4), style = GoobType.base.copy(fontSize = 15.sp, lineHeight = 21.sp), color = c.text2)
+            content?.invoke()
             Row(Modifier.fillMaxWidth().padding(top = GoobSpacing.s3), horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s4, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically, content = actions)
         }
