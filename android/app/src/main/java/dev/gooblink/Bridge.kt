@@ -447,6 +447,7 @@ object Bridge : BleLink.Callback {
             "file_offer" -> Transfers.receive(m)
             "file_go" -> Transfers.go(m)
             "file_refused" -> Transfers.refused(m)
+            "file_cancel" -> Transfers.cancelled(m)
             "softap" -> DirectLink.command(m)
             "mac_snap" -> MacSnap.got(m)
             "adb_info" -> DirectLink.adbInfo(m.optBoolean("open"))

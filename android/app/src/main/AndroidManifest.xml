@@ -163,6 +163,11 @@
                 android:resource="@xml/clip_watcher" />
         </service>
 
+        <!-- The transfer notification's Cancel. Not exported: only the app's own notification reaches it. -->
+        <receiver
+            android:name=".CancelReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

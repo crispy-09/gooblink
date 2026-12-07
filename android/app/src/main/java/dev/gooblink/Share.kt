@@ -274,7 +274,9 @@ class SendFileActivity : ShareTarget() {
 
     override fun deliver(): String {
         val n = picked.size
-        picked.forEach { Transfers.offer(it.uri, type, held = it.fd) }
+        // Several at once are one batch: one notification, cancelled as a whole.
+        val batch = if (n > 1) java.util.UUID.randomUUID().toString().uppercase() else null
+        picked.forEachIndexed { i, it -> Transfers.offer(it.uri, type, held = it.fd, batch = batch, n = i + 1, of = n) }
         picked.clear()
         return if (n == 1) "Sending to the computer" else "Sending $n files to the computer"
     }

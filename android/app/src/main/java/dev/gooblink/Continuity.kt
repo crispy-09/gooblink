@@ -74,11 +74,23 @@ object Links {
 /**
  * Files go over Wi-Fi: the Mac listens, this phone connects, and each file is encrypted with a key the Mac sent
  * over the Bluetooth link. A file is cut into pieces, each sealed and sent with its length; an empty piece ends it.
+ *
+ * Files sent together are one batch (`batch`, `n`, `of` on `file_req` and `file_offer`): one notification with one
+ * Cancel. Cancelling (here, or `file_cancel` from the computer, `PROTOCOL.md`) stops what is crossing at once,
+ * throws away a file arriving here, drops files not fetched yet, and tells the other side; a file already whole
+ * here is kept, and a file whose last piece has gone is the computer's to decide (its answer on the connection).
  */
 object Transfers {
     private const val CHUNK = 64 * 1024
-    private val outgoing = HashMap<String, Pair<Uri, String>>()     // id → (file, name)
+    private val outgoing = HashMap<String, Pair<Uri, String>>()     // id → (file, name); also the lock for what follows
     private var noteId = 200
+
+    /** Sends to the computer; tests put their own here. */
+    @Volatile internal var sender: (JSONObject) -> Unit = { Bridge.send(it) }
+    private fun say(m: JSONObject) = Bridge.h.post { sender(m) }
+
+    /** How long a side whose connection broke waits for the other's `file_cancel` before calling it failed. */
+    internal var cancelGrace = 3000L
 
     private fun note(text: String, open: Uri? = null, mime: String? = null) {
         val ctx = Bridge.app
@@ -92,42 +104,83 @@ object Transfers {
     }
 
     const val PROGRESS_CHANNEL = "transfers"
+    const val ACTION_CANCEL = "dev.gooblink.CANCEL_TRANSFER"
 
-    /**
-     * A notification that follows one file as it crosses: a bar, how far along, and from the speed so far about
-     * how long is left. Silent, and gone the moment the file is through (what happened is said separately).
-     */
-    private class Progress(private val title: String, private val total: Long) {
-        private val id = synchronized(Transfers) { noteId++ }
-        private val began = android.os.SystemClock.elapsedRealtime()
-        private var last = 0L
-        init { BridgeService.channels(Bridge.app) }
+    /** One file crossing, as far as cancelling goes. */
+    private class Xfer(val batch: String, val sending: Boolean) {
+        @Volatile var conn: Conn? = null
+        var cancelled = false
+        var byComputer = false
+        var committed = false   // receiving: whole and kept (past cancelling); sending: the last piece written
+        var late = false        // sending: cancelled after the last piece went; the computer's answer decides
+        val gone = java.util.concurrent.CountDownLatch(1)
+    }
+    private val xfers = HashMap<String, Xfer>()
+    private val goneBatches = HashSet<String>()
+    private val batchOf = HashMap<String, String>()     // file id → its batch
+    private val batches = HashMap<String, Batch>()
+    private val noteOf = HashMap<String, Int>()          // batch → its notification
 
-        fun at(done: Long) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (total <= 0 || now - last < 500) return
-            last = now
-            val elapsed = (now - began) / 1000.0
-            val pct = (100 * done / total).toInt().coerceIn(0, 100)
-            val left = if (elapsed > 1 && done > 0) Math.ceil((total - done) / (done / elapsed)).toInt() else -1
-            val words = when {
-                left < 0 -> "starting…"
-                left < 5 -> "a few seconds left"
-                left < 90 -> "about ${Math.round(left / 5.0) * 5} seconds left"
-                else -> "about ${Math.round(left / 60.0)} minutes left"
-            }
-            val ctx = Bridge.app
-            val n = Notification.Builder(ctx, PROGRESS_CHANNEL).setSmallIcon(R.drawable.ic_bridge)
-                .setContentTitle(title).setContentText("$pct% · $words")
-                .setProgress(100, pct, false).setOngoing(true).setOnlyAlertOnce(true).build()
-            try { ctx.getSystemService(NotificationManager::class.java).notify(id, n) } catch (_: SecurityException) {}
-            GlyphProgress.show(done.toFloat() / total)
+    private fun clock() = android.os.SystemClock.elapsedRealtime()
+
+    // ---- the notification: one per batch, a bar, the words, Cancel ----
+
+    private fun join(id: String, batch: String, sending: Boolean, name: String, n: Int, of: Int, size: Long) {
+        val (b, now) = synchronized(outgoing) {
+            batchOf[id] = batch
+            val b = batches.getOrPut(batch) { Batch(batch, sending, of, clock()).also { noteOf[batch] = noteId++ } }
+            b.of = maxOf(b.of, of, b.files.size + 1)
+            b.files[id] = Batch.File(name, n, size)
+            b to b.now(clock())
         }
+        show(b, now)   // at once, with its Cancel, before anything has moved
+    }
 
-        fun end() {
-            try { Bridge.app.getSystemService(NotificationManager::class.java).cancel(id) } catch (_: Exception) {}
-            GlyphProgress.end()
+    private val lastShown = HashMap<String, Long>()
+
+    private fun moved(id: String, done: Long) {
+        val (b, now) = synchronized(outgoing) {
+            val b = batches[batchOf[id]] ?: return
+            val f = b.files[id] ?: return
+            f.moved = done
+            val t = clock()
+            if (t - (lastShown[b.id] ?: 0L) < 500) return
+            lastShown[b.id] = t
+            b to b.now(t)
         }
+        show(b, now)
+    }
+
+    private fun show(b: Batch, now: Batch.Now) {
+        val ctx = Bridge.app
+        BridgeService.channels(ctx)
+        val cancel = PendingIntent.getBroadcast(ctx, noteOf[b.id] ?: 0,
+            Intent(ACTION_CANCEL).setPackage(ctx.packageName).setClass(ctx, CancelReceiver::class.java).putExtra("id", b.id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pct = (now.fraction * 100).toInt().coerceIn(0, 100)
+        val n = Notification.Builder(ctx, PROGRESS_CHANNEL).setSmallIcon(R.drawable.ic_bridge)
+            .setContentTitle(TransferWords.label(now.name, b.sending, now.index, now.count))
+            .setContentText(TransferWords.detail(now.bytes, now.total, now.secondsLeft))
+            .setProgress(100, pct, now.total <= 0 && now.bytes == 0L).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_bridge), "Cancel", cancel).build())
+            .build()
+        try { ctx.getSystemService(NotificationManager::class.java).notify(noteOf[b.id] ?: return, n) } catch (_: SecurityException) {}
+        GlyphProgress.show(now.fraction)
+    }
+
+    /** A file's end in its batch; the notification goes once every file of it has ended. */
+    private fun over(id: String, ok: Boolean) {
+        val ended = synchronized(outgoing) {
+            val batch = batchOf.remove(id) ?: return
+            val b = batches[batch] ?: return
+            val f = b.files[id] ?: return
+            if (f.over) return
+            f.over = true; b.ended++
+            if (ok && f.size > 0) f.moved = f.size
+            if (!b.done) null else { batches.remove(batch); lastShown.remove(batch); noteOf.remove(batch) }
+        } ?: return
+        try { Bridge.app.getSystemService(NotificationManager::class.java).cancel(ended) } catch (_: Exception) {}
+        GlyphProgress.end()
     }
 
     /** What a file travels over: a TCP connection on Wi-Fi, or a Bluetooth data channel. */
@@ -168,9 +221,12 @@ object Transfers {
         BtChannel.busy = true
         val began = android.os.SystemClock.elapsedRealtime()
         Log.d("GoobLink", "data channel open: packets of ${b.maxTransmitPacketSize} out, ${b.maxReceivePacketSize} in")
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
         return Conn(b.inputStream, b.outputStream, {
-            Thread.sleep(300); b.close(); BtChannel.busy = false; Bridge.fastLink(false)
-            Log.d("GoobLink", "data channel closed after ${android.os.SystemClock.elapsedRealtime() - began} ms")
+            if (closed.compareAndSet(false, true)) {
+                Thread.sleep(300); b.close(); BtChannel.busy = false; Bridge.fastLink(false)
+                Log.d("GoobLink", "data channel closed after ${android.os.SystemClock.elapsedRealtime() - began} ms")
+            }
         }, true)
     }
 
@@ -186,10 +242,92 @@ object Transfers {
         return overWifi(m)
     }
 
+    // ---- cancelling ----
+
+    /**
+     * Cancels from this phone (the notification's Cancel): `id` is a batch's or a file's, and the whole batch goes.
+     * Returns whether anything was cancelled.
+     */
+    fun cancel(id: String): Boolean {
+        var first: String? = null
+        val closing = ArrayList<Conn>()
+        val dropped = ArrayList<String>()
+        val batch = synchronized(outgoing) {
+            val batch = batchOf[id] ?: id
+            goneBatches.add(batch)
+            batches[batch]?.cancelled = true
+            for ((fid, x) in xfers) {
+                if ((fid != id && x.batch != batch) || x.cancelled || x.late) continue
+                if (!x.committed) { x.cancelled = true; x.gone.countDown(); x.conn?.let { closing += it }; first = fid }
+                else if (x.sending) { x.late = true; first = fid }
+            }
+            for (fid in outgoing.keys.toList()) {
+                if ((fid == id || batchOf[fid] == batch) && fid !in trying && fid !in xfers) {
+                    drop(fid, null); dropped += fid; first = fid
+                }
+            }
+            batch
+        }
+        val f = first ?: return false
+        closing.forEach { c -> thread { c.close() } }
+        dropped.forEach { over(it, false) }
+        say(Bridge.msg("file_cancel").put("id", f).apply { if (batch != f) put("batch", batch) })
+        return true
+    }
+
+    /** `file_cancel`: the computer cancelled a file, and with `batch` every file of that batch. Nothing goes back. */
+    fun cancelled(m: JSONObject) {
+        val id = m.optString("id"); val batch = m.optString("batch")
+        val closing = ArrayList<Conn>()
+        val dropped = ArrayList<String>()
+        val names = synchronized(outgoing) {
+            if (batch.isNotEmpty()) goneBatches.add(batch)
+            batches[batch.ifEmpty { batchOf[id] ?: id }]?.let { it.cancelled = true; it.byComputer = true }
+            for ((fid, x) in xfers) {
+                if ((fid != id && (batch.isEmpty() || x.batch != batch)) || x.cancelled) continue
+                if (x.committed && !x.sending) continue        // whole here: kept
+                x.cancelled = true; x.byComputer = true; x.gone.countDown(); x.conn?.let { closing += it }
+            }
+            val names = ArrayList<String>()
+            for (fid in outgoing.keys.toList()) {
+                if ((fid == id || (batch.isNotEmpty() && batchOf[fid] == batch)) && fid !in trying && fid !in xfers) {
+                    outgoing[fid]?.second?.let { names += it }
+                    drop(fid, null); dropped += fid
+                }
+            }
+            names
+        }
+        closing.forEach { c -> thread { c.close() } }
+        dropped.forEach { over(it, false) }
+        if (names.isNotEmpty()) note(if (names.size == 1) "Sending ${names[0]} cancelled on the computer" else "Sending ${names.size} files cancelled on the computer")
+    }
+
+    /** After a broken connection: waits a little for the other side's `file_cancel`; whether it was cancelled. */
+    private fun settle(id: String, x: Xfer, broke: Boolean): Boolean {
+        if (broke && !synchronized(outgoing) { x.cancelled || x.late }) x.gone.await(cancelGrace, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return synchronized(outgoing) { xfers.remove(id); x.cancelled || x.late }
+    }
+
+    /** Gives a file its connection, or closes it when the file was cancelled while it was being made. */
+    private fun attach(x: Xfer, c: Conn): Boolean {
+        val ok = synchronized(outgoing) { if (!x.cancelled) x.conn = c; !x.cancelled }
+        if (!ok) c.close()
+        return ok
+    }
+
+    /** The last piece: past cancelling from now on, unless it was cancelled first (false). */
+    private fun commit(x: Xfer): Boolean = synchronized(outgoing) { if (!x.cancelled) x.committed = true; !x.cancelled }
+
+    private class Cancelled : Exception("cancelled")
+
     // phone → Mac
 
-    /** `held`: the file already open (a share checked it), used as it is instead of opening the address again. */
-    fun offer(uri: Uri, type: String?, tag: String? = null, held: android.os.ParcelFileDescriptor? = null) {
+    /**
+     * `held`: the file already open (a share checked it), used as it is instead of opening the address again.
+     * `batch`, `n`, `of`: one of several files shared together (one notification, cancelled as a whole).
+     */
+    fun offer(uri: Uri, type: String?, tag: String? = null, held: android.os.ParcelFileDescriptor? = null,
+              batch: String? = null, n: Int = 1, of: Int = 1) {
         val ctx = Bridge.app
         var name = "From phone"; var size = -1L
         try {
@@ -204,12 +342,15 @@ object Transfers {
         if (held == null) { note("Couldn't read $name"); return }
         // Not every app that shares a file says how big it is; the open file does.
         if (size < 0) size = try { held.statSize } catch (e: Exception) { -1 }
+        if (batch != null && synchronized(outgoing) { batch in goneBatches }) { try { held.close() } catch (_: Exception) {}; return }
         synchronized(outgoing) { outgoing[id] = uri to name; fds[id] = held }
         val req = Bridge.msg("file_req").put("id", id).put("name", name).put("size", size).put("mime", type ?: ctx.contentResolver.getType(uri).orEmpty())
+        if (batch != null) req.put("batch", batch).put("n", n).put("of", of)
         if (tag != null) { req.put("tag", tag); quiet.add(id); if (tag != "clip") takenForMac.add(id) }
-        Bridge.send(req)
+        else join(id, batch ?: id, true, name, n, of, size)
+        sender(req)
         // The Mac answers at once when it is there to answer; a file it never asks for isn't held open for ever.
-        Bridge.h.postDelayed({ if (synchronized(outgoing) { id in outgoing && id !in started }) drop(id, "Your Mac didn't take $name") }, 60_000)
+        Bridge.h.postDelayed({ if (synchronized(outgoing) { id in outgoing && id !in started }) { drop(id, "Your Mac didn't take $name"); over(id, false) } }, 60_000)
     }
     private val fds = HashMap<String, android.os.ParcelFileDescriptor>()
     /** Files that are part of something else (a photo the Mac asked for): no "sent" notification of their own. */
@@ -220,10 +361,10 @@ object Transfers {
     /** Photos taken only because the Mac asked: not kept on the phone once they have arrived there. */
     private val takenForMac: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    private fun drop(id: String, why: String) {
+    private fun drop(id: String, why: String?) {
         synchronized(outgoing) { outgoing.remove(id); started.remove(id); fds.remove(id)?.let { try { it.close() } catch (_: Exception) {} } }
         quiet.remove(id)
-        note(why)
+        if (why != null) note(why)
     }
 
     /** The Mac won't take a file this phone offered (receiving is switched off there). */
@@ -232,52 +373,74 @@ object Transfers {
         val name = synchronized(outgoing) { outgoing[id]?.second } ?: return
         if (m.optBoolean("quiet")) { quiet.add(id); synchronized(outgoing) { outgoing.remove(id); fds.remove(id)?.let { try { it.close() } catch (_: Exception) {} } }; return }
         drop(id, "$name wasn't sent: ${m.optString("why", "your Mac refused it")}")
+        over(id, false)
     }
 
     /** The Mac is ready for a file this phone offered. */
     fun go(m: JSONObject) {
         val id = m.optString("id")
         // One attempt at a time for a file: a second "go" while the first is still trying would only race it.
-        synchronized(outgoing) { if (id in trying) return; trying.add(id); started.add(id) }
-        val name = synchronized(outgoing) { outgoing[id]?.second } ?: return
-        val fd = synchronized(outgoing) { fds[id] } ?: return
+        val (x, name, fd) = synchronized(outgoing) {
+            val name = outgoing[id]?.second ?: return
+            val fd = fds[id] ?: return
+            if (id in trying) return
+            trying.add(id); started.add(id)
+            Triple(Xfer(batchOf[id] ?: id, true).also { xfers[id] = it }, name, fd)
+        }
         thread {
             val s = connect(m, id, try { fd.statSize } catch (e: Exception) { -1 })
-            if (s == null) { synchronized(outgoing) { trying.remove(id) }; Bridge.h.post { Bridge.send(Bridge.msg("net_fail").put("id", id)) }; return@thread }
+            if (s == null) {
+                val gone = settle(id, x, false)
+                synchronized(outgoing) { trying.remove(id) }
+                if (gone) finishSending(id, name, ok = false, cancelled = true, x = x)
+                else say(Bridge.msg("net_fail").put("id", id))
+                return@thread
+            }
+            if (!attach(x, s)) { settle(id, x, false); finishSending(id, name, ok = false, cancelled = true, x = x); return@thread }
             var ok = false
             try {
                 DirectLink.busy(true)
                 val sealer = Sealer(Base64.decode(m.optString("key"), Base64.DEFAULT))
                 val out = DataOutputStream(s.out.buffered(CHUNK + 64))
                 out.write("PUT $id\n".toByteArray())
-                val progress = Progress("Sending $name to your Mac", try { fd.statSize } catch (e: Exception) { -1 })
-                try {
-                    android.os.ParcelFileDescriptor.AutoCloseInputStream(android.os.ParcelFileDescriptor.dup(fd.fileDescriptor)).use { input ->
-                        // Smaller pieces over Bluetooth, so the bar moves more than once a second.
-                        val buf = ByteArray(if (s.overBluetooth) 16 * 1024 else CHUNK)
-                        var sent = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            val sealed = sealer.seal(if (n <= 0) ByteArray(0) else buf.copyOf(n))
-                            out.writeInt(sealed.size); out.write(sealed)
-                            if (n <= 0) break
-                            out.flush()
-                            sent += n
-                            progress.at(sent)
-                        }
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(android.os.ParcelFileDescriptor.dup(fd.fileDescriptor)).use { input ->
+                    // Smaller pieces over Bluetooth, so the bar moves more than once a second.
+                    val buf = ByteArray(if (s.overBluetooth) 16 * 1024 else CHUNK)
+                    var sent = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0 && !commit(x)) throw Cancelled()
+                        val sealed = sealer.seal(if (n <= 0) ByteArray(0) else buf.copyOf(n))
+                        out.writeInt(sealed.size); out.write(sealed)
+                        if (n <= 0) break
+                        out.flush()
+                        sent += n
+                        moved(id, sent)
                     }
-                } finally { progress.end() }
+                }
                 out.flush()
                 ok = s.inp.read() == 1          // the Mac has it all
-            } catch (e: Exception) { Log.w("GoobLink", "send file: $e") } finally {
+            } catch (e: Exception) { if (e !is Cancelled) Log.w("GoobLink", "send file: $e") } finally {
                 s.close()
                 DirectLink.busy(false)
             }
+            val gone = settle(id, x, !ok)
             synchronized(outgoing) { trying.remove(id) }
-            val uri = synchronized(outgoing) { outgoing[id]?.first }
-            synchronized(outgoing) { outgoing.remove(id); started.remove(id); fds.remove(id)?.let { try { it.close() } catch (_: Exception) {} } }
-            if (takenForMac.remove(id) && ok && uri != null) try { Bridge.app.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
-            Bridge.h.post { if (!(ok && quiet.remove(id))) note(if (ok) "Sent $name to your Mac" else "$name didn't reach your Mac") }
+            finishSending(id, name, ok, gone && !ok, x)
+        }
+    }
+
+    private fun finishSending(id: String, name: String, ok: Boolean, cancelled: Boolean, x: Xfer) {
+        val uri = synchronized(outgoing) { outgoing[id]?.first }
+        synchronized(outgoing) { outgoing.remove(id); started.remove(id); fds.remove(id)?.let { try { it.close() } catch (_: Exception) {} } }
+        if (takenForMac.remove(id) && ok && uri != null) try { Bridge.app.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+        over(id, ok)
+        Bridge.h.post {
+            when {
+                ok -> if (!quiet.remove(id)) note("Sent $name to your Mac")
+                cancelled -> { quiet.remove(id); if (x.byComputer) note("Sending $name cancelled on the computer") }
+                else -> { quiet.remove(id); note("$name didn't reach your Mac") }
+            }
         }
     }
 
@@ -286,9 +449,23 @@ object Transfers {
     fun receive(m: JSONObject) {
         val id = m.optString("id"); val name = m.optString("name", "From Mac").replace('/', '_')
         val isClip = m.optString("tag") == "clip"
+        val batch = m.optString("batch").ifEmpty { id }
+        if (synchronized(outgoing) { batch != id && batch in goneBatches }) {
+            // One more file of a batch cancelled here: the computer is told again, nothing is fetched.
+            say(Bridge.msg("file_cancel").put("id", id).put("batch", batch)); return
+        }
+        val x = Xfer(batch, false)
+        synchronized(outgoing) { xfers[id] = x }
+        if (!isClip) join(id, batch, false, name, m.optInt("n", 1), m.optInt("of", 1), m.optLong("size", -1))
         thread {
             val s = connect(m, id, m.optLong("size", -1))
-            if (s == null) { Bridge.h.post { Bridge.send(Bridge.msg("net_fail").put("id", id)) }; return@thread }
+            if (s == null) {
+                val gone = settle(id, x, false)
+                over(id, false)
+                if (!gone) say(Bridge.msg("net_fail").put("id", id))
+                return@thread
+            }
+            if (!attach(x, s)) { settle(id, x, false); over(id, false); say(Bridge.msg("file_done").put("id", id).put("ok", false).put("err", "cancelled")); return@thread }
             val ctx = Bridge.app
             val resolver = ctx.contentResolver
             var target: Uri? = null
@@ -312,24 +489,24 @@ object Transfers {
                     target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("no place in Downloads")
                 }
                 var ended = false
-                val progress = if (isClip) null else Progress("Receiving $name from your Mac", m.optLong("size", -1))
                 var got = 0L
-                try { (clipFile?.outputStream() ?: resolver.openOutputStream(target)!!).use { out ->
+                (clipFile?.outputStream() ?: resolver.openOutputStream(target)!!).use { out ->
                     while (true) {
                         val len = input.readInt()
                         if (len < 16 || len > CHUNK + 64) throw IllegalStateException("bad piece")
                         val sealed = ByteArray(len); input.readFully(sealed)
                         val plain = sealer.open(sealed)
-                        if (plain.isEmpty()) { ended = true; break }
+                        if (plain.isEmpty()) { if (!commit(x)) throw Cancelled(); ended = true; break }
                         out.write(plain)
                         got += plain.size
-                        progress?.at(got)
+                        if (!isClip) moved(id, got)
                     }
-                } } finally { progress?.end() }
+                }
                 if (!ended) throw IllegalStateException("cut short")
                 if (!isClip) resolver.update(target, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             } catch (e: Exception) {
                 err = e.message ?: e.javaClass.simpleName
+                // Nothing half-written stays in Downloads (a cancel, a cut, a bad piece alike).
                 if (!isClip) target?.let { try { resolver.delete(it, null, null) } catch (_: Exception) {} }
                 target = null
             } finally {
@@ -337,13 +514,24 @@ object Transfers {
                 DirectLink.busy(false)
             }
             val saved = target
+            val gone = settle(id, x, saved == null) && saved == null
+            over(id, saved != null)
             Bridge.h.post {
-                Bridge.send(Bridge.msg("file_done").put("id", id).put("ok", saved != null).put("err", err.orEmpty()))
+                sender(Bridge.msg("file_done").put("id", id).put("ok", saved != null).put("err", if (gone) "cancelled" else err.orEmpty()))
                 if (isClip) { if (saved != null) Bridge.clipImageFromMac(saved) }
                 else if (saved != null) note("$name from ${Bridge.ui.macName.ifEmpty { "your Mac" }} is in Downloads", saved, resolver.getType(saved))
+                else if (gone) { if (x.byComputer) note("Receiving $name cancelled on the computer") }
                 else note("$name didn't arrive from your Mac")
             }
         }
+    }
+}
+
+/** The transfer notification's Cancel. Not exported: only this app's own notification reaches it. */
+class CancelReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: android.content.Context, intent: Intent) {
+        val id = intent.getStringExtra("id") ?: return
+        Transfers.cancel(id)
     }
 }
 
