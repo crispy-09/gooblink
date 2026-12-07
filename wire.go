@@ -154,7 +154,12 @@ func start(app *application.App, settings *Settings, ns *notifications.Notificat
 	if id == "" {
 		id = appID
 	}
-	svc.sources = media.New(media.Config{Me: ms.ConsumerInfo{ID: id, Name: appName}, Log: cfg.Log})
+	svc.sources = media.New(media.Config{Me: ms.ConsumerInfo{ID: id, Name: appName}, Log: cfg.Log,
+		OnMove: func(source string, m ms.Move) {
+			if c := svc.running.Load(); c != nil {
+				c.MoveFor(source, m.Device, m.To)
+			}
+		}})
 	cfg.Media = svc.sources
 	svc.banners = cfg.Banners
 	svc.app = app

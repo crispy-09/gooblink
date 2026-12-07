@@ -34,6 +34,9 @@ type Config struct {
 	Log func(string)
 	// Every is how often the folder is looked at for sources that started (3 s).
 	Every time.Duration
+	// OnMove is called (on its own goroutine) when a source asks, from its own window, for music to move between
+	// it and an offered device (the contract's `move`).
+	OnMove func(source string, m ms.Move)
 }
 
 type source struct {
@@ -46,6 +49,8 @@ type source struct {
 	offset   int
 	current  *int
 	revision int64
+	offered  []ms.Device // the devices last offered to it (nil: none yet)
+	offering bool        // an offer is on its way
 }
 
 // Sources is every connected source.
@@ -55,6 +60,7 @@ type Sources struct {
 	srcs    map[string]*source
 	problem string
 	changes chan struct{}
+	devices []ms.Device // what to offer to sources that show other devices
 }
 
 // New makes the consumer; Run connects.
@@ -153,6 +159,7 @@ func (s *Sources) look(ctx context.Context) {
 			c.Close()
 		}
 		cancel()
+		s.offer(x)
 		s.cfg.Log("connected to a media source")
 	}
 }
@@ -178,6 +185,15 @@ func (s *Sources) follow(x *source) {
 				x.state, x.have = st, true
 				s.mu.Unlock()
 				s.changed()
+			}
+		case "move":
+			if m, ok := ms.ParseMove(ev); ok && s.cfg.OnMove != nil {
+				s.mu.Lock()
+				offered := slices.ContainsFunc(x.offered, func(d ms.Device) bool { return d.ID == m.Device })
+				s.mu.Unlock()
+				if offered {
+					go s.cfg.OnMove(x.id, m)
+				}
 			}
 		case "queue":
 			var q struct {
@@ -368,3 +384,53 @@ func (s *Sources) PlayItems(id string, items []core.QueueItem, start int, positi
 
 // Changes is signalled when anything changes.
 func (s *Sources) Changes() <-chan struct{} { return s.changes }
+
+// OfferDevices sets the devices offered to every source that shows other devices (the contract's `devices`); each
+// source is told only when its list differs from what it was last told.
+func (s *Sources) OfferDevices(list []core.Device) {
+	devs := make([]ms.Device, 0, len(list))
+	for _, d := range list {
+		devs = append(devs, ms.Device{ID: d.ID, Name: d.Name, Kind: d.Kind, Reachable: d.Reachable, Playing: d.Playing})
+	}
+	s.mu.Lock()
+	s.devices = devs
+	var xs []*source
+	for _, x := range s.srcs {
+		xs = append(xs, x)
+	}
+	s.mu.Unlock()
+	for _, x := range xs {
+		s.offer(x)
+	}
+}
+
+// offer sends x the current devices if it shows them and was told something else (or nothing) before. One offer
+// per source is on its way at a time; a change meanwhile is sent after it.
+func (s *Sources) offer(x *source) {
+	s.mu.Lock()
+	if !x.caps[ms.CapDevices] || x.offering || (x.offered != nil && slices.Equal(x.offered, s.devices)) {
+		s.mu.Unlock()
+		return
+	}
+	devs := slices.Clone(s.devices)
+	x.offering = true
+	s.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		err := x.c.OfferDevices(ctx, devs)
+		cancel()
+		s.mu.Lock()
+		x.offering = false
+		if err == nil {
+			x.offered = devs
+		}
+		again := err == nil && !slices.Equal(devs, s.devices)
+		s.mu.Unlock()
+		if err != nil {
+			s.cfg.Log("offering the phone to a media source failed: " + err.Error())
+		}
+		if again {
+			s.offer(x)
+		}
+	}()
+}

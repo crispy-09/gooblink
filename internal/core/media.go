@@ -83,6 +83,21 @@ type MediaSource interface {
 	Changes() <-chan struct{}
 }
 
+// Device is the phone as offered to sources that show other devices (the media source contract's `devices`), so
+// a player here can offer the hand-over in its own window.
+type Device struct {
+	ID, Name, Kind     string
+	Reachable, Playing bool
+}
+
+// DeviceOffer is implemented by a MediaSource that can offer devices to its sources.
+type DeviceOffer interface {
+	OfferDevices([]Device)
+}
+
+// phoneDevice is the id the phone has in `devices` and `move`.
+const phoneDevice = "phone"
+
 // PhoneMedia is what the phone's player plays.
 type PhoneMedia struct {
 	Pkg      string         `json:"pkg"`
@@ -135,7 +150,9 @@ type mediaState struct {
 	phoneDelay   time.Duration // about how long a message takes to reach the phone: half of that round trip
 	moving       string        // a title asked of the phone's player; the computer pauses once it plays
 	movingUntil  time.Time
-	movingGen    int // which hand-over to the phone "moving" belongs to
+	movingGen    int    // which hand-over to the phone "moving" belongs to
+	movingFrom   string // the source it left, paused once the phone plays
+	handTo       string // the source that asked for the phone's music (its own window), for the next hand-over here
 }
 
 func (c *Core) startMedia() {
@@ -153,8 +170,10 @@ func (c *Core) startMedia() {
 			case <-c.cfg.Media.Changes():
 				c.pushMedia(false)
 				c.snapshotSoon()
+				c.offerDevices() // a source that just connected learns of the phone
 			case <-time.After(5 * time.Second):
 				c.pushMedia(false)
+				c.offerDevices()
 			}
 		}
 	}()
@@ -417,6 +436,7 @@ func (c *Core) phoneMedia(m proto.Msg) {
 	defer c.mu.Unlock()
 	if m.Str("title") == "" {
 		c.s.PhoneMedia = nil
+		go c.offerDevices()
 		return
 	}
 	pm := &PhoneMedia{Pkg: m.Str("pkg"), App: m.Str("app"), Title: m.Str("title"), Artist: m.Str("artist"), Album: m.Str("album"),
@@ -446,13 +466,22 @@ func (c *Core) phoneMedia(m proto.Msg) {
 		c.media.pauseSent = time.Time{}
 	}
 	c.s.PhoneMedia = pm
+	go c.offerDevices() // playing or not, for the sources' own hand-over buttons
 	pmCopy := *pm
 	c.media.left = &pmCopy
 	// Moving to the phone: once its player plays the song, this computer stops.
 	if c.media.moving != "" && pm.Playing && heur.SameSong(pm.Title, c.media.moving) && time.Now().Before(c.media.movingUntil) {
 		c.media.moving = ""
 		c.cfg.Log(fmt.Sprintf("hand-over to the phone: it plays the song %d ms after being asked", time.Since(c.media.movingUntil.Add(-15*time.Second)).Milliseconds()))
-		go c.computerCommand("pause", 0)
+		if from := c.media.movingFrom; from != "" {
+			go func() {
+				if err := c.cfg.Media.Command(from, "pause", 0); err != nil {
+					c.cfg.Log("a music command failed: " + err.Error())
+				}
+			}()
+		} else {
+			go c.computerCommand("pause", 0)
+		}
 	}
 }
 
@@ -516,6 +545,12 @@ func (c *Core) handOverTarget() (SourceInfo, bool) {
 	}
 	list := c.cfg.Media.Sources()
 	sel := c.cfg.Prefs.Str("macMediaSource")
+	// asked from a source's own window: that source
+	c.mu.Lock()
+	if c.media.handTo != "" {
+		sel, c.media.handTo = c.media.handTo, ""
+	}
+	c.mu.Unlock()
 	for _, s := range list {
 		if s.ID == sel && s.PlayItems {
 			return s, true
@@ -537,8 +572,49 @@ func (c *Core) canHandOff() bool {
 	return true
 }
 
+// offerDevices tells the sources what the phone is now: reachable while the link is ready and moving music is on,
+// playing while its player plays. Nothing is offered with moving music switched off.
+func (c *Core) offerDevices() {
+	off, ok := c.cfg.Media.(DeviceOffer)
+	if !ok {
+		return
+	}
+	c.offerMu.Lock()
+	defer c.offerMu.Unlock()
+	var list []Device
+	c.mu.Lock()
+	name := c.s.PhoneName
+	playing := c.s.PhoneMedia != nil && c.s.PhoneMedia.Playing
+	c.mu.Unlock()
+	if c.cfg.Prefs.Bool("handoff") && (name != "" || c.ready()) {
+		if name == "" {
+			name = "Phone"
+		}
+		ready := c.ready()
+		list = []Device{{ID: phoneDevice, Name: name, Kind: "phone", Reachable: ready, Playing: ready && playing}}
+	}
+	off.OfferDevices(list)
+}
+
+// MoveFor carries out a source's `move`: its own window asked for the music to go to the phone (to "device") or
+// for the phone's music to come to it (to "source").
+func (c *Core) MoveFor(source, device, to string) {
+	if device != phoneDevice {
+		return
+	}
+	switch to {
+	case "device":
+		c.moveToPhone(source)
+	case "source":
+		c.moveToComputer(source)
+	}
+}
+
 // MoveToComputer carries on here with what the phone plays: the phone is asked for its queue first.
-func (c *Core) MoveToComputer() {
+func (c *Core) MoveToComputer() { c.moveToComputer("") }
+
+// moveToComputer: into the source target ("": the one handOverTarget picks).
+func (c *Core) moveToComputer(target string) {
 	if !c.canHandOff() {
 		return
 	}
@@ -552,6 +628,7 @@ func (c *Core) MoveToComputer() {
 	asked := time.Now()
 	c.mu.Lock()
 	c.media.handoffAsked = asked
+	c.media.handTo = target
 	c.mu.Unlock()
 	c.send(proto.M("handoff_req"))
 	time.AfterFunc(4*time.Second, func() {
@@ -669,11 +746,17 @@ func (c *Core) playHere(pm PhoneMedia, queue []QueueItem, paused bool) (string, 
 
 // MoveToPhone carries on on the phone with what plays here: the phone's player is asked for the song by name,
 // with what was up next, and this computer pauses once the phone plays it.
-func (c *Core) MoveToPhone() {
+func (c *Core) MoveToPhone() { c.moveToPhone("") }
+
+// moveToPhone: what the source from plays ("": what computerNow picks).
+func (c *Core) moveToPhone(from string) {
 	if !c.canHandOff() {
 		return
 	}
 	m, ok := c.computerNow()
+	if from != "" && c.cfg.Media != nil {
+		m, ok = c.cfg.Media.State(from)
+	}
 	if !ok {
 		c.Say("Nothing is playing on this computer")
 		return
@@ -703,6 +786,7 @@ func (c *Core) MoveToPhone() {
 	c.mu.Lock()
 	c.media.moving, c.media.movingUntil = m.Title, time.Now().Add(15*time.Second)
 	c.media.movingGen++
+	c.media.movingFrom = from
 	gen := c.media.movingGen
 	c.media.snapGen++ // no snapshot of the queue on the link while the song goes over
 	c.mu.Unlock()

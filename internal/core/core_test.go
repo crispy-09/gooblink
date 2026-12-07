@@ -169,11 +169,11 @@ func (b banners) Current() []heur.Banner { return b.list }
 
 // media is one fake source.
 type media struct {
-	mu      sync.Mutex
-	state   core.ComputerMedia
-	cmds    []string
-	played  [][]core.QueueItem
-	start   int
+	mu       sync.Mutex
+	state    core.ComputerMedia
+	cmds     []string
+	played   [][]core.QueueItem
+	start    int
 	pos      float64
 	upcoming int // songs up next (0: one, "Song B")
 	changes  chan struct{}
@@ -251,7 +251,7 @@ type suiteTheme struct {
 	c  core.SuiteColour
 }
 
-func (s *suiteTheme) get() core.SuiteColour { s.mu.Lock(); defer s.mu.Unlock(); return s.c }
+func (s *suiteTheme) get() core.SuiteColour  { s.mu.Lock(); defer s.mu.Unlock(); return s.c }
 func (s *suiteTheme) set(c core.SuiteColour) { s.mu.Lock(); s.c = c; s.mu.Unlock() }
 
 func newRig(t *testing.T, set map[string]any) *rig {

@@ -42,7 +42,9 @@ func (h *handler) Artwork(context.Context, string, int) (*ms.Artwork, error) {
 
 func f(v float64) *float64 { return &v }
 
-func serve(t *testing.T) (*ms.Source, *handler, string) {
+func serve(t *testing.T) (*ms.Source, *handler, string) { return serveWith(t, nil) }
+
+func serveWith(t *testing.T, devices func([]ms.OfferedDevice)) (*ms.Source, *handler, string) {
 	dir, err := os.MkdirTemp("/tmp", "gl")
 	if err != nil {
 		t.Fatal(err)
@@ -50,8 +52,9 @@ func serve(t *testing.T) (*ms.Source, *handler, string) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	h := &handler{}
 	src, err := ms.Serve(ms.Config{ID: "dev.goob.testsource", Name: "Test source", Kind: ms.KindLibrary,
-		Capabilities: []string{"play", "pause", "next", "previous", "seek", "queue", "artwork", "playItems"},
-		Handler:      h, Folder: dir, Checker: ms.SameUserOnly(), Consumers: map[string]string{"dev.gooblink.mac": "GoobLink"}})
+		Capabilities: []string{"play", "pause", "next", "previous", "seek", "queue", "artwork", "playItems", "devices"},
+		Handler:      h, Folder: dir, Checker: ms.SameUserOnly(), Consumers: map[string]string{"dev.gooblink.mac": "GoobLink"},
+		DevicesChanged: devices})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,4 +196,77 @@ func TestPauseForCallThroughSource(t *testing.T) {
 		Can: ms.Can{Play: true, Pause: true}, LastActive: ms.NowMs()})
 	phone.Remove("call")
 	wait("playing again after the call", func() bool { return got("play") })
+}
+
+// A source that shows other devices is offered the phone (reachable once linked, playing as its music plays), and
+// its `move` reaches the core: the phone is asked for the song (to the device), or the phone's music comes to that
+// source (to the source).
+func TestSourceAsksForHandOver(t *testing.T) {
+	var mu sync.Mutex
+	var offered []ms.OfferedDevice
+	src, h, dir := serveWith(t, func(d []ms.OfferedDevice) { mu.Lock(); offered = d; mu.Unlock() })
+	var c *core.Core
+	sources := New(Config{Folder: dir, Checker: ms.SameUserOnly(), Me: ms.ConsumerInfo{ID: "dev.gooblink.mac", Name: "GoobLink"},
+		Every: 100 * time.Millisecond, OnMove: func(source string, m ms.Move) { c.MoveFor(source, m.Device, m.To) }})
+	key := proto.Random(32)
+	phone := phonesim.New(phonesim.Options{})
+	phone.SetKey(key)
+	prefs := core.NewMemPrefs()
+	prefs.Set("phoneName", "Test Phone")
+	c = core.New(core.Config{Radio: phone.Radio(), Keys: &keys{key}, Prefs: prefs, Notifier: nopNotifier{}, System: sys{},
+		Media: sources, Temp: t.TempDir(), Icons: t.TempDir(), Log: func(string) {},
+		Timing: link.Timing{Tick: 100 * time.Millisecond, Silence: 5 * time.Second, Ping: time.Second, Write: 2 * time.Second,
+			Prove: time.Second, Probe: time.Second, Retry: 50 * time.Millisecond}})
+	prefs.On = c.SettingChanged
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sources.Run(ctx)
+	c.Start(ctx)
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("waited in vain for %s", what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	phoneDev := func() (ms.OfferedDevice, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(offered) != 1 {
+			return ms.OfferedDevice{}, false
+		}
+		return offered[0], true
+	}
+	wait("the phone offered, reachable", func() bool { d, ok := phoneDev(); return ok && d.Reachable && d.ID == "phone" && d.Name != "" })
+	phone.SetMedia(proto.M("media", "pkg", "dev.example.player", "app", "Player", "title", "Phone Song", "artist", "Phone Artist",
+		"dur", 180000, "pos", 60000, "playing", true, "rate", 1.0, "art", "", "search", true, "queue", true))
+	wait("the phone offered, playing", func() bool { d, ok := phoneDev(); return ok && d.Playing })
+	d, _ := phoneDev()
+	// to the phone: what this source plays
+	if err := src.Move(d.Via, "phone", ms.MoveToDevice); err != nil {
+		t.Fatal(err)
+	}
+	wait("the phone asked for the song", func() bool {
+		for _, m := range phone.Rec().MediaCmds {
+			if m.Str("cmd") == "playsearch" && m.Str("title") == "Second" {
+				return true
+			}
+		}
+		return false
+	})
+	// from the phone: to this source
+	if err := src.Move(d.Via, "phone", ms.MoveToSource); err != nil {
+		t.Fatal(err)
+	}
+	wait("the phone's song played here", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.items != nil && h.items.Items[0].Title == "Phone Song"
+	})
+	// moving music switched off: nothing offered
+	prefs.Set("handoff", false)
+	wait("the phone withdrawn", func() bool { mu.Lock(); defer mu.Unlock(); return len(offered) == 0 })
 }

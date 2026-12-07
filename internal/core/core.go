@@ -141,6 +141,8 @@ type Snapshot struct {
 
 // Core is the desktop side.
 type Core struct {
+	offerMu sync.Mutex // one devices offer at a time, each with the state as it is then
+
 	cfg  Config
 	link *link.Link
 	tr   *files.Transfers
@@ -252,7 +254,12 @@ func (c *Core) Snapshot() Snapshot {
 	return s
 }
 
-func (c *Core) changed() { go c.cfg.OnChange() }
+func (c *Core) changed() {
+	go c.cfg.OnChange()
+	if c.cfg.Media != nil {
+		go c.offerDevices()
+	}
+}
 
 func (c *Core) ready() bool { return c.link.Ready() }
 
