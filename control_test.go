@@ -31,6 +31,8 @@ func TestCommandLineRequests(t *testing.T) {
 		{[]string{"--photo"}, "photo", false},
 		{[]string{"--dial"}, "", true},
 		{[]string{"--dial", "+15550100"}, "dial", false},
+		{[]string{"--cancel-transfer"}, "cancelTransfer", false},
+		{[]string{"--cancel-transfer", "AB"}, "cancelTransfer", false},
 	} {
 		r, err := request(tc.args)
 		if (err != nil) != tc.bad || (!tc.bad && r["type"] != tc.want) {
@@ -38,6 +40,9 @@ func TestCommandLineRequests(t *testing.T) {
 		}
 	}
 	if r, _ := request([]string{"notify", "T", "a", "b"}); r["text"] != "a b" {
+		t.Errorf("%v", r)
+	}
+	if r, _ := request([]string{"--cancel-transfer", "AB"}); r["id"] != "AB" {
 		t.Errorf("%v", r)
 	}
 	if r, _ := request([]string{"--login", "off"}); r["on"] != false {

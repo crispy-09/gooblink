@@ -14,6 +14,7 @@ import (
 
 	"gooblink/internal/control"
 	"gooblink/internal/core"
+	"gooblink/internal/files"
 )
 
 // barTopic is the plugin's topic on the control channel.
@@ -75,11 +76,17 @@ func (b *barFeed) snapshot(s core.Snapshot) {
 	}
 	var tr control.Msg
 	key := ""
+	b.mu.Lock()
+	last := b.transfer
+	b.mu.Unlock()
 	if t := s.Transfer; t != nil && b.settings.Bool("transferPanel", true) {
 		pc := int(t.Fraction * 100)
-		key = fmt.Sprintf("%s/%d/%v", t.ID, pc, t.Done) // a new event for each whole percent
-		tr = control.Msg{"type": "transfer", "id": t.ID, "name": t.Name, "sending": t.Sending, "fraction": t.Fraction,
-			"secondsLeft": t.SecondsLeft, "done": t.Done}
+		key = fmt.Sprintf("%s/%d/%d", t.ID, pc, t.Index) // a new event for each whole percent and each file
+		tr = transferEvent(*t)
+	} else if e := s.Ended; e != nil && strings.HasPrefix(last, e.ID+"/") && b.settings.Bool("transferPanel", true) {
+		// The one the bar was following has ended: its last word (sent, cancelled, not sent).
+		key = "ended:" + e.ID
+		tr = transferEvent(*e)
 	}
 	left := ""
 	var lm control.Msg
@@ -109,6 +116,13 @@ func (b *barFeed) snapshot(s core.Snapshot) {
 		}
 		b.srv.Publish(barTopic, lm)
 	}
+}
+
+// transferEvent is a transfer as the bar feed sends it (docs/control.md).
+func transferEvent(t files.Progress) control.Msg {
+	return control.Msg{"type": "transfer", "id": t.ID, "name": t.Name, "sending": t.Sending, "fraction": t.Fraction,
+		"secondsLeft": t.SecondsLeft, "bytes": t.Bytes, "total": t.Total, "index": t.Index, "count": t.Count,
+		"done": t.Done, "ok": t.OK, "cancelled": t.Cancelled, "byPhone": t.ByPhone}
 }
 
 // handle answers the plugin's requests; ok false: not one of these.

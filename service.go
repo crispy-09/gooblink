@@ -133,4 +133,7 @@ func (l *Link) ChooseAndSend() {
 // SendFiles sends files dropped on a window.
 func (l *Link) SendFiles(paths []string) { l.core.SendFiles(paths) }
 
+// CancelTransfer cancels a transfer under way, either way (id: a transfer's id from the snapshot); the phone is told.
+func (l *Link) CancelTransfer(id string) bool { return l.core.CancelTransfer(id) }
+
 var _ = link.PhaseReady

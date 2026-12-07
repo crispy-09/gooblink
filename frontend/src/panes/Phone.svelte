@@ -1,6 +1,6 @@
 <!-- The phone: its state, the quick actions with their names, what plays, and its notifications. -->
 <script>
-  import { Button, Notice, ProgressBar } from '@goobkit/ui'
+  import { Button, Notice } from '@goobkit/ui'
   import { Events } from '@wailsio/runtime'
   import BellRing from '@lucide/svelte/icons/bell-ring'
   import Moon from '@lucide/svelte/icons/moon'
@@ -12,6 +12,7 @@
   import Battery from '../parts/Battery.svelte'
   import NowPlaying from '../parts/NowPlaying.svelte'
   import NotificationList from '../parts/Notifications.svelte'
+  import Transfers from '../parts/Transfers.svelte'
 
   const ready = $derived(view.link?.phase === 'ready')
 </script>
@@ -43,10 +44,7 @@
         <Button pill icon={Upload} disabled={!ready} onclick={() => Link.ChooseAndSend()}>Send files</Button>
         <Button pill icon={Camera} disabled={!ready} onclick={() => Link.ScreenshotPhone()}>Screenshot</Button>
       </div>
-      {#if view.transfer}
-        <ProgressBar value={view.transfer.fraction} label={(view.transfer.sending ? 'Sending ' : 'Receiving ') + view.transfer.name}
-          detail={view.transfer.secondsLeft >= 0 ? `${view.transfer.secondsLeft} s left` : ''} />
-      {/if}
+      <Transfers />
       <h2>Playing</h2>
       {#if view.phoneMedia || view.computerMedia}<NowPlaying />{:else}<p class="dim">Nothing is playing.</p>{/if}
       <h2>Notifications</h2>

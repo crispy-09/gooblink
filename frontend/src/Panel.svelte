@@ -4,7 +4,7 @@
   start and kept loaded, so it opens at once; Escape closes an open menu first, then the panel.
 -->
 <script>
-  import { IconButton, Button, ProgressBar, onEscape } from '@goobkit/ui'
+  import { IconButton, Button, onEscape } from '@goobkit/ui'
   import { Events, Window, System } from '@wailsio/runtime'
   import Wifi from '@lucide/svelte/icons/wifi'
   import Video from '@lucide/svelte/icons/video'
@@ -21,6 +21,7 @@
   import Battery from './parts/Battery.svelte'
   import NowPlaying from './parts/NowPlaying.svelte'
   import Notifications from './parts/Notifications.svelte'
+  import Transfers from './parts/Transfers.svelte'
 
   const open = (pane) => Events.Emit('panel:open-main', pane)
   const ready = $derived(view.link?.phase === 'ready')
@@ -82,11 +83,8 @@
     {#if view.link?.phase === 'held'}
       <p class="notice" role="status">{view.link.reason}</p>
     {/if}
-    {#if view.transfer && settings.transferPanel}
-      <div class="transfer">
-        <ProgressBar value={view.transfer.fraction} label={(view.transfer.sending ? 'Sending ' : 'Receiving ') + view.transfer.name}
-          detail={view.transfer.secondsLeft >= 0 ? `${view.transfer.secondsLeft} s left` : ''} />
-      </div>
+    {#if view.transfers?.length && settings.transferPanel}
+      <div class="transfer"><Transfers short /></div>
     {/if}
 
     {#if settings.menuMusic}<NowPlaying compact />{/if}
@@ -112,7 +110,7 @@
   .say { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .actions { display: flex; justify-content: center; gap: var(--space-2); padding: var(--space-1) var(--space-4) var(--space-4); }
   .notice { margin: 0 var(--space-5) var(--space-3); font-size: var(--text-sm); color: var(--text-2); }
-  .transfer { padding: 0 var(--space-5) var(--space-3); }
+  .transfer { padding: 0 var(--space-5) var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
   .list { flex: 1; min-height: 0; padding: 0 var(--space-4) var(--space-4); }
   .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); color: var(--text-2); }
 </style>

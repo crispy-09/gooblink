@@ -8,6 +8,7 @@ package main
 //	GoobLink --ring | --phone-dnd on|off | --settings [pane] | notify <title> [text]
 //	GoobLink --photo                    a photo from the phone's camera: prints the JPEG's path (2 minutes at most)
 //	GoobLink --dial <number>            the phone calls the number (off unless Settings › General allows it)
+//	GoobLink --cancel-transfer [id]     cancels the files crossing (all of them, or the one --status --json names)
 
 import (
 	"context"
@@ -22,11 +23,12 @@ import (
 
 	"gooblink/internal/control"
 	"gooblink/internal/core"
+	"gooblink/internal/files"
 )
 
 func isCommand(a string) bool {
 	switch a {
-	case "notify", "--ring", "--phone-dnd", "--settings", "--status", "--login", "--photo", "--dial", "--move":
+	case "notify", "--ring", "--phone-dnd", "--settings", "--status", "--login", "--photo", "--dial", "--move", "--cancel-transfer":
 		return true
 	}
 	return false
@@ -67,6 +69,12 @@ func request(args []string) (control.Msg, error) {
 		return control.Msg{"type": "move", "to": arg(1)}, nil
 	case "--photo":
 		return control.Msg{"type": "photo"}, nil
+	case "--cancel-transfer":
+		m := control.Msg{"type": "cancelTransfer"}
+		if id := arg(1); id != "" {
+			m["id"] = id
+		}
+		return m, nil
 	case "--dial":
 		if strings.TrimSpace(arg(1)) == "" {
 			return nil, fmt.Errorf("--dial needs a number")
@@ -171,9 +179,11 @@ type playing struct {
 }
 
 type transferStatus struct {
+	ID       string  `json:"id"`
 	Name     string  `json:"name"`
 	Sending  bool    `json:"sending"`
 	Fraction float64 `json:"fraction"`
+	Text     string  `json:"text"` // as the window says it: "Sending a.zip (2 of 3) · 120 MB of 1.4 GB · about 3 min left"
 }
 
 func statusOf(s core.Snapshot, login *bool) status {
@@ -190,7 +200,11 @@ func statusOf(s core.Snapshot, login *bool) status {
 		st.HerePlaying = &playing{Title: m.Title, Artist: m.Artist, App: m.App, Playing: m.Playing}
 	}
 	if t := s.Transfer; t != nil {
-		st.Transfer = &transferStatus{Name: t.Name, Sending: t.Sending, Fraction: t.Fraction}
+		label, detail := files.Words(*t, false)
+		if detail != "" {
+			label += " · " + detail
+		}
+		st.Transfer = &transferStatus{ID: t.ID, Name: t.Name, Sending: t.Sending, Fraction: t.Fraction, Text: label}
 	}
 	return st
 }
@@ -248,11 +262,7 @@ func statusText(r control.Msg) string {
 	play("Phone plays", s.PhonePlaying)
 	play("Here plays", s.HerePlaying)
 	if t := s.Transfer; t != nil {
-		dir := "Receiving"
-		if t.Sending {
-			dir = "Sending"
-		}
-		line("Transfer", fmt.Sprintf("%s %s, %d%%", dir, t.Name, int(t.Fraction*100)))
+		line("Transfer", fmt.Sprintf("%s, %d%%", t.Text, int(t.Fraction*100)))
 	}
 	if s.StartAtLogin != nil {
 		line("Start at login", map[bool]string{true: "on", false: "off"}[*s.StartAtLogin])
@@ -348,6 +358,11 @@ func (h *controlHandler) handle(m control.Msg, sub func([]string)) (control.Msg,
 			return nil, control.Errf(code, "%s", err.Error())
 		}
 		return control.Msg{"said": "The phone is calling"}, nil
+	case "cancelTransfer":
+		if !c.CancelTransfer(str("id")) {
+			return nil, control.Errf("notFound", "No transfer to cancel")
+		}
+		return control.Msg{"said": "Cancelled"}, nil
 	case "notify":
 		if str("title") == "" {
 			return nil, control.Errf("invalid", "A notification needs a title")
