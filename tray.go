@@ -21,7 +21,7 @@ var trayTemplateIcon []byte
 var trayIcon []byte
 
 // The menu bar phone at each battery level (GoobKit's tools/icons/make.py): 000…100 in tens, each also
-// "-charging", and "away" (dim, struck through) while the phone isn't linked. Template images, macOS only.
+// "-charging" (a bolt inside), and "away" (dim, struck through) while the phone isn't linked. Template images, macOS only.
 //
 //go:embed build/tray/battery/*.png
 var batteryIcons embed.FS
@@ -58,6 +58,7 @@ type Tray struct {
 	mainWindow *application.WebviewWindow
 	visible    bool
 	icon       string // the battery image shown ("": the plain mark)
+	label      string // the percentage beside it
 }
 
 // showBattery puts the phone's battery in the menu bar icon (the "trayBattery" switch; macOS).
@@ -77,6 +78,22 @@ func (t *Tray) showBattery(on bool, v View) {
 		}
 	}
 	application.InvokeAsync(func() { t.tray.SetTemplateIcon(img) })
+}
+
+// showPercent writes the phone's battery beside the icon ("86%"), or nothing when it isn't known or the switch is off.
+func (t *Tray) showPercent(on bool, v View) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	label := ""
+	if on && v.Link.Phase == link.PhaseReady && v.Battery >= 0 {
+		label = fmt.Sprintf("%d%%", v.Battery)
+	}
+	if label == t.label {
+		return
+	}
+	t.label = label
+	application.InvokeAsync(func() { t.tray.SetLabel(label) })
 }
 
 func setupTray(app *application.App, mainWindow *application.WebviewWindow, settings *Settings) *Tray {
@@ -135,6 +152,7 @@ func setupTray(app *application.App, mainWindow *application.WebviewWindow, sett
 		if v, ok := e.Data.(View); ok {
 			last = v
 			t.showBattery(settings.Bool("trayBattery", true), v)
+			t.showPercent(settings.Bool("trayBattery", true), v)
 		}
 	})
 	app.Event.On("settings:changed", func(e *application.CustomEvent) {
@@ -148,6 +166,7 @@ func setupTray(app *application.App, mainWindow *application.WebviewWindow, sett
 			t.setVisible(on)
 		case "trayBattery":
 			t.showBattery(on, last)
+			t.showPercent(on, last)
 		}
 	})
 	return t
