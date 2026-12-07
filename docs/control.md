@@ -1,11 +1,12 @@
 # The control channel
 
-How a second launch of GoobLink (the command line) and GoobLink's GoobBar plugin talk to the running app. Code: `internal/control`, `control.go`, `bar.go`.
+How a second launch of GoobLink (the command line) and, on macOS, GoobLink's GoobBar plugin talk to the running app. Code: `internal/control`, `control.go`, `bar.go`.
 
 ## Transport and trust
 
 - A Unix stream socket `link.sock` in a folder only this user can open (0700; the socket 0600): macOS `~/Library/Application Support/dev.goob.link/run`, Linux `$XDG_RUNTIME_DIR/dev.goob.link`, Windows `%LOCALAPPDATA%\dev.goob.link\run`; `GOOBLINK_RUN_DIR` overrides (tests, the simulator).
 - Every connection is checked before a line is read, with GoobKit's media-source checker: the same user, and on macOS the peer's running code signed by this program's team as `dev.goob.link` (the command line) or `dev.goob.link.bar` (the plugin). A release build without a Team ID accepts no one; a `goobdev` build falls back to same-user. The clients check the server the same way (exactly `dev.goob.link`).
+- **What that trusts.** On macOS the check is on the program at the other end, not on who started it: any program run by the same user can start the signed app's own command line, so every request below except the bar's is available to it (`dial` only while its switch is on). The bar feed (notification content, replies, login codes) is served only to the signature-checked plugin. **On Linux and Windows the check can only be "the same user": same-user processes are trusted on Linux/Windows; these commands are available to them** (`status`, `login`, `ring`, `phoneDND`, `notify`, `settings`, `photo`, `move`, and `dial` behind its switch). The bar feed isn't created there (GoobBar is macOS only): `subscribe` and every `bar.*` request get `denied`.
 - JSON, one object per line, at most 1 MiB; every message has a `type`; requests carry an `id`, replies `re`; errors are `{"type":"error","code","message"}` with the media contract's codes. At most 16 connections.
 
 ## Requests
@@ -17,12 +18,13 @@ How a second launch of GoobLink (the command line) and GoobLink's GoobBar plugin
 | `ring`, `phoneDND {on}`, `notify {title, text}`, `settings {pane}` | `said` | `notFound` when the phone is out of reach |
 | `photo` | `path` of the JPEG | waits up to 2 minutes for the person to take it on the phone |
 | `dial {number}` | `said` | `denied` unless *Let other apps start a call* is on |
-| `subscribe {topics: ["bar"]}` | `touchBar` (the switch) | then the bar events below |
-| `bar.open`, `bar.dismiss`, `bar.copyCode` `{key}`; `bar.act {key, i}`; `bar.reply {key, text}`; `bar.takeLeft`; `bar.takeHere`; `bar.notNow` | `ok` | a reply that couldn't go is `notFound` ("kept as a draft") |
+| `move {to: "here"\|"phone"}` | `said` | hands the music over (`--move`) |
+| `subscribe {topics: ["bar"]}` | `touchBar` (the switch) | then the bar events below; macOS only (`denied` elsewhere) |
+| `bar.open`, `bar.dismiss`, `bar.copyCode` `{key}`; `bar.act {key, i}`; `bar.reply {key, text}`; `bar.takeLeft`; `bar.takeHere`; `bar.notNow` | `ok` | a reply that couldn't go is `notFound` ("kept as a draft"); macOS only (`denied` elsewhere) |
 
 ## Bar events (topic `bar`)
 
-Sent only while the Touch Bar switch (General) is on and someone subscribes.
+macOS only. Sent only while the Touch Bar switch (General) is on and someone subscribes.
 
 - `notif {notif: {key, pkg, app, title, text, hidden, call, canReply, actions: [{i, title}], hasCode, code}, icon}`: a banner as it is shown on this computer. With *Hide content* on, `title`, `text` and `code` are empty and `hidden` is true; `icon` is the app's PNG in base64 (at most 256 KB).
 - `notifGone {key}`: taken down on the phone.

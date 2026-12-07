@@ -1,6 +1,6 @@
 # GoobLink protocol: additions
 
-The protocol is the legacy one: `the legacy GoobLink checkout/PROTOCOL.md` is the reference, and this app speaks it as it is (tested against its vectors and a simulated phone). This file holds what is added on top of it: two additions both halves of this folder implement (the computer's colours, the rest of the queue in a hand-over), and one that is only proposed. Each is sent by the computer and ignored by an older phone app (its message handler has no branch for an unknown type), so old and new apps still work together.
+The protocol is the legacy app's (its protocol document is not public; `internal/proto` and the phone app's `Proto.kt`, `Bridge.kt` and `BleLink.kt` are the wire format as this app speaks it, tested against the legacy apps' vectors and a simulated phone). This file holds what is added on top of it: two additions both halves of this folder implement (the computer's colours, the rest of the queue in a hand-over), and one that is only proposed. Each is sent by the computer and ignored by an older phone app (its message handler has no branch for an unknown type), so old and new apps still work together.
 
 ## The computer's colours on the phone
 

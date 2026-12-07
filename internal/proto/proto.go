@@ -1,5 +1,5 @@
-// Package proto is GoobLink's wire format, the same bytes as the legacy apps (the legacy GoobLink checkout: Swift
-// mac/Sources/BridgeCore/Proto.swift, Kotlin android/.../Proto.kt; PROTOCOL.md there is the reference).
+// Package proto is GoobLink's wire format, the same bytes as the legacy apps (the Swift
+// Mac app's Proto.swift and the phone app's Proto.kt, in android/ here).
 //
 // Each direction of the Bluetooth link is a byte stream of frames, `[length: 4 bytes BE][type: 1 byte][body]`,
 // where length counts the type and the body, cut into pieces that fit one packet. At most 1 MiB per frame.

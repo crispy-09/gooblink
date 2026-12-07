@@ -1,6 +1,6 @@
 // Package link is the computer's end of the Bluetooth link, independent of any system's Bluetooth: it finds the
 // phone through a Radio, pairs, proves it holds the key, and carries sealed JSON messages both ways (the same
-// behaviour as the legacy Mac app's Link.swift, see PROTOCOL.md in the legacy GoobLink checkout).
+// behaviour as the legacy Mac app's Link.swift).
 package link
 
 import (

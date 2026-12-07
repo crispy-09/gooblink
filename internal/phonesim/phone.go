@@ -1,6 +1,6 @@
 // Package phonesim is a simulated phone: the legacy Android app's side of the link (BleLink.kt, Bridge.kt,
-// NotifListener.kt and Transfers in Continuity.kt, the legacy GoobLink checkout/android), written from that code and
-// PROTOCOL.md, behind a loopback Radio. Tests run the real link and features against it; nothing in it touches a
+// NotifListener.kt and Transfers in Continuity.kt, as in android/ here), written from that code and the legacy
+// protocol, behind a loopback Radio. Tests run the real link and features against it; nothing in it touches a
 // real phone or the real Bluetooth.
 //
 // It behaves like the phone app for every message the desktop side implements. Where the real app does

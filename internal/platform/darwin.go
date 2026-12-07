@@ -333,7 +333,7 @@ func (w *macWiFi) Leave(ssid string) {
 	exec.Command("/usr/sbin/networksetup", "-setairportpower", w.device(), "on").Run()
 }
 
-// LegacyAppID is the bundle id of the legacy GoobLink app (Swift, the legacy GoobLink checkout).
+// LegacyAppID is the bundle id of the legacy GoobLink Mac app (Swift).
 const LegacyAppID = "dev.gooblink.mac"
 
 // LegacyRunning reports whether the legacy GoobLink app is running on this computer. The two can't share the
