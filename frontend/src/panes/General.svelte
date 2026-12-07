@@ -27,6 +27,9 @@
       <Switch checked={settings.tray} onchange={(on) => setSetting('tray', on)} />
     </SettingsRow>
     {#if mac}
+      <SettingsRow title="Show in the Dock" description="Off: GoobLink lives in the menu bar, and is in the Dock only while its window is open.">
+        <Switch checked={settings.dock} disabled={!settings.tray} onchange={(on) => setSetting('dock', on)} />
+      </SettingsRow>
       <SettingsRow title="Phone's battery in the icon" description="The phone in the icon fills with its battery level, with a bolt inside while it charges; struck through while the phone is away.">
         <Switch checked={settings.trayBattery} disabled={!settings.tray} onchange={(on) => setSetting('trayBattery', on)} />
       </SettingsRow>

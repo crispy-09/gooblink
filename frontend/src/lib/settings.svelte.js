@@ -8,6 +8,7 @@ import { Settings } from '../../bindings/gooblink/index.js'
 export const defaults = {
   tray: true, // show the menu bar / tray icon
   trayBattery: true, // macOS: the phone's battery in that icon
+  dock: true, // macOS: the Dock icon; off = menu bar only, in the Dock while the window is open
   // notifications
   mirrorNotifs: true, notifSound: true, skipSilent: true, syncDismiss: true, hideContent: false,
   quietWhenPhoneDND: true, skipMacCopies: true, blocked: [], showCodes: true,
