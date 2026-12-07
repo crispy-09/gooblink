@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -20,6 +21,15 @@ const barTopic = "bar"
 
 // barPluginID is the plugin's signing identifier (and its id towards GoobBar).
 const barPluginID = "dev.goob.link.bar"
+
+// barFeedOn says whether this system has the bar feed at all: only macOS, where GoobBar runs (it is Touch Bar
+// only) and where the control channel checks the peer's code signature, so notification content, replies and login
+// codes reach nobody but the signed plugin. On Windows and Linux the channel can only check that the peer is the
+// same user, so the feed isn't created there and `subscribe` and every `bar.*` request are refused.
+func barFeedOn(goos string) bool { return goos == "darwin" }
+
+// barFeedHere is barFeedOn for this system.
+var barFeedHere = barFeedOn(runtime.GOOS)
 
 // barFeed feeds GoobLink's GoobBar plugin over the control channel.
 type barFeed struct {

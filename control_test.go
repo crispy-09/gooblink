@@ -106,3 +106,30 @@ func TestStatusAgainstARunningApp(t *testing.T) {
 		t.Errorf("bad args: %d", code)
 	}
 }
+
+// Without a bar feed (Windows and Linux, where the peer is only checked to be the same user) nothing of the
+// phone's notifications is served: subscribing and every bar request are refused, before anything else is asked.
+func TestBarFeedOnlyOnMacOS(t *testing.T) {
+	if !barFeedOn("darwin") || barFeedOn("linux") || barFeedOn("windows") {
+		t.Fatal("the bar feed is for macOS only")
+	}
+	h := &controlHandler{svc: &Link{}}
+	for _, m := range []control.Msg{
+		{"type": "subscribe", "topics": []any{"bar"}},
+		{"type": "bar.reply", "key": "k", "text": "hi"},
+		{"type": "bar.copyCode", "key": "k"},
+		{"type": "bar.act", "key": "k", "i": float64(0)},
+		{"type": "bar.open", "key": "k"},
+	} {
+		subscribed := false
+		r, err := h.handle(m, func([]string) { subscribed = true })
+		e, ok := err.(*control.Error)
+		if r != nil || !ok || e.Code != "denied" || subscribed {
+			t.Errorf("%v: %v %v (subscribed %v)", m["type"], r, err, subscribed)
+		}
+	}
+	// Other requests still get past (here to "still starting": no core in this test).
+	if _, err := h.handle(control.Msg{"type": "ring"}, nil); err == nil || err.(*control.Error).Code != "busy" {
+		t.Errorf("ring: %v", err)
+	}
+}

@@ -282,6 +282,10 @@ func (h *controlHandler) handle(m control.Msg, sub func([]string)) (control.Msg,
 	if typ == "login" {
 		return h.login(m)
 	}
+	if h.bar == nil && (typ == "subscribe" || strings.HasPrefix(typ, "bar.")) {
+		// No bar feed on this system (barFeedOn): nothing of the phone's notifications is served here.
+		return nil, control.Errf("denied", "The Touch Bar feed exists only on macOS")
+	}
 	c := h.svc.core
 	if c == nil {
 		return nil, control.Errf("busy", "GoobLink is still starting")
