@@ -440,3 +440,31 @@ func TestSizeLimits(t *testing.T) {
 		t.Errorf("Bytes: %q", got)
 	}
 }
+
+// Cancelling frees what the limits held for the file: the next file as big is taken.
+func TestCancelFreesTheLimits(t *testing.T) {
+	r := newRig(t, func(c *files.Config) { c.MaxFile, c.MaxIncoming, c.Reserve = 1<<20, 1<<20, 1000 })
+	r.mu.Lock()
+	r.route = files.RouteWiFi
+	r.mu.Unlock()
+	r.phone.StallFiles(50_000)
+	id := r.phone.ShareFile("first.bin", proto.Random(900_000), "")
+	time.Sleep(300 * time.Millisecond)
+	if !r.tr.Cancel(id) {
+		t.Fatal("nothing cancelled")
+	}
+	if res := r.result(t); !res.Cancelled || res.ByPhone || res.OK {
+		t.Fatalf("%+v", res)
+	}
+	r.phone.StallFiles(0)
+	data := proto.Random(900_000)
+	r.phone.ShareFile("second.bin", data, "")
+	res := r.result(t)
+	got, _ := os.ReadFile(res.Path)
+	if !res.OK || !bytes.Equal(got, data) {
+		t.Fatalf("the next file after a cancel: %+v", res)
+	}
+	if entries, _ := os.ReadDir(r.dl); len(entries) != 1 {
+		t.Fatalf("%d files in Downloads", len(entries))
+	}
+}

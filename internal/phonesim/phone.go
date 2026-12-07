@@ -134,6 +134,13 @@ type Phone struct {
 	liveSent  map[string]time.Time
 	out       []proto.Msg // every message the phone sent
 	stallAt   int         // bytes after which a Bluetooth data channel stops moving (0: never)
+
+	xfers        map[string]*xfer // files crossing now, either way
+	goneBatches  map[string]bool  // batches cancelled, here or by the computer
+	ignoreCancel bool             // an app from before file_cancel
+	stallFiles   int              // bytes after which any data connection stops moving (0: never)
+	holdOffers   bool             // file_offer and file_go are kept, not acted on
+	held         []proto.Msg
 }
 
 // Records is what the computer asked the phone to do, and what arrived.
@@ -165,6 +172,8 @@ type FileResult struct {
 	Err      string
 	Via      string // "wifi" or "bluetooth"
 	Sent     bool   // phone → computer
+	// Cancelled: stopped by a cancel (ByComputer: the computer's); nothing kept, no error to show.
+	Cancelled, ByComputer bool
 }
 
 type pairing struct {
@@ -200,7 +209,7 @@ func New(opt Options) *Phone {
 		battery: 80, awake: true, autoClip: true, sendNotifs: true, skipSilent: true, sendMedia: true,
 		sent: map[string]int32{}, l2cap: make(chan net.Conn, 4), outgoing: map[string]*outgoing{},
 		files: make(chan FileResult, 16), shots: map[string][]byte{}, inbox: make(chan func(), 65536), peer: opt.Peer,
-		liveSent: map[string]time.Time{}}
+		liveSent: map[string]time.Time{}, xfers: map[string]*xfer{}, goneBatches: map[string]bool{}}
 	go func() {
 		for f := range p.inbox {
 			f()
@@ -886,12 +895,12 @@ func (p *Phone) handle(m proto.Msg) {
 		p.sendMsg(proto.M("queue", "queue", []any{}, "exposed", false))
 	case "link":
 		p.rec.Links = append(p.rec.Links, m.Str("url"))
-	case "file_offer":
-		go p.receive(m)
-	case "file_go":
-		p.goFile(m)
+	case "file_offer", "file_go":
+		p.offered(m)
 	case "file_refused":
 		p.refused(m)
+	case "file_cancel":
+		p.cancelled(m)
 	case "softap":
 		p.rec.Softap = append(p.rec.Softap, m)
 		if !p.opt.Root {

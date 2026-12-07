@@ -116,28 +116,30 @@ type PhoneApp struct {
 
 // Snapshot is everything the windows show.
 type Snapshot struct {
-	Link        link.State      `json:"link"`
-	PhoneName   string          `json:"phoneName"`
-	Battery     int             `json:"battery"`
-	Charging    bool            `json:"charging"`
-	DND         bool            `json:"dnd"`
-	Awake       bool            `json:"awake"`
-	ListenerOK  bool            `json:"listenerOK"`
-	AutoClip    bool            `json:"autoClip"`
-	Signal      *int            `json:"signal"`
-	Ringing     bool            `json:"ringing"`
-	Notifs      []Notif         `json:"notifs"`
-	LeftBehind  *PhoneMedia     `json:"leftBehind"` // what the phone played when it went out of reach, to carry on with here
-	CarryOn     *PhoneMedia     `json:"carryOn"`    // what the phone plays, offered once after this computer wakes (the Touch Bar)
-	PhoneMedia  *PhoneMedia     `json:"phoneMedia"`
-	Computer    *ComputerMedia  `json:"computerMedia"`
-	Sources     []SourceInfo    `json:"sources"`
-	Transfer    *files.Progress `json:"transfer"`
-	Notice      string          `json:"notice"`
-	Apps        []PhoneApp      `json:"apps"`
-	Hotspot     bool            `json:"hotspot"`
-	BannersOK   bool            `json:"bannersOK"`
-	ComputerBat int             `json:"computerBattery"`
+	Link        link.State       `json:"link"`
+	PhoneName   string           `json:"phoneName"`
+	Battery     int              `json:"battery"`
+	Charging    bool             `json:"charging"`
+	DND         bool             `json:"dnd"`
+	Awake       bool             `json:"awake"`
+	ListenerOK  bool             `json:"listenerOK"`
+	AutoClip    bool             `json:"autoClip"`
+	Signal      *int             `json:"signal"`
+	Ringing     bool             `json:"ringing"`
+	Notifs      []Notif          `json:"notifs"`
+	LeftBehind  *PhoneMedia      `json:"leftBehind"` // what the phone played when it went out of reach, to carry on with here
+	CarryOn     *PhoneMedia      `json:"carryOn"`    // what the phone plays, offered once after this computer wakes (the Touch Bar)
+	PhoneMedia  *PhoneMedia      `json:"phoneMedia"`
+	Computer    *ComputerMedia   `json:"computerMedia"`
+	Sources     []SourceInfo     `json:"sources"`
+	Transfers   []files.Progress `json:"transfers"` // what crosses now, oldest first; each can be cancelled by its ID
+	Transfer    *files.Progress  `json:"transfer"`  // the first of them (the Touch Bar, --status)
+	Ended       *files.Progress  `json:"-"`         // the last one to end, with how (the Touch Bar's last word)
+	Notice      string           `json:"notice"`
+	Apps        []PhoneApp       `json:"apps"`
+	Hotspot     bool             `json:"hotspot"`
+	BannersOK   bool             `json:"bannersOK"`
+	ComputerBat int              `json:"computerBattery"`
 }
 
 // Core is the desktop side.
@@ -248,6 +250,10 @@ func (c *Core) Snapshot() Snapshot {
 	}
 	s.Apps = slices.Clone(s.Apps)
 	s.Sources = slices.Clone(s.Sources)
+	s.Transfers = slices.Clone(s.Transfers)
+	if len(s.Transfers) > 0 {
+		s.Transfer = &s.Transfers[0]
+	}
 	if c.cfg.Banners != nil {
 		s.BannersOK = c.cfg.Banners.Allowed()
 	}
@@ -410,6 +416,8 @@ func (c *Core) handle(m proto.Msg) {
 		c.tr.Incoming(m)
 	case "file_done":
 		c.tr.Finished(m)
+	case "file_cancel":
+		c.tr.PeerCancelled(m)
 	case "l2cap":
 		c.tr.ChannelOffered(m)
 	case "net_fail":
@@ -582,16 +590,41 @@ func (c *Core) SendFiles(paths []string) {
 		c.Say("The phone isn't connected")
 		return
 	}
-	for _, p := range paths {
-		name := filepath.Base(p)
-		c.Say("Sending " + name + "…")
-		go c.sendFile(p, name, false, false)
+	// Files sent together are one batch: one row of progress, cancelled as a whole.
+	var batch string
+	if len(paths) > 1 {
+		batch = files.NewBatch()
+		c.Say(fmt.Sprintf("Sending %d files…", len(paths)))
 	}
+	for i, p := range paths {
+		name := filepath.Base(p)
+		if batch == "" {
+			c.Say("Sending " + name + "…")
+		}
+		go c.sendPart(p, name, files.Part{Batch: batch, N: i + 1, Of: len(paths)}, false, false)
+	}
+}
+
+// CancelTransfer cancels a transfer under way, either way: id is a Snapshot.Transfers ID ("" cancels them all).
+// The phone is told; it reports whether there was anything to cancel.
+func (c *Core) CancelTransfer(id string) bool {
+	if id != "" {
+		return c.tr.Cancel(id)
+	}
+	any := false
+	for _, b := range c.tr.Cancellable() {
+		any = c.tr.Cancel(b) || any
+	}
+	return any
 }
 
 // sendFile sends one file; a PNG is first made smaller as chosen (Settings › Files), off the caller's goroutine
 // (a full-screen screenshot takes a second or so).
 func (c *Core) sendFile(path, name string, clip, temporary bool) {
+	c.sendPart(path, name, files.Part{}, clip, temporary)
+}
+
+func (c *Core) sendPart(path, name string, part files.Part, clip, temporary bool) {
 	if mode := c.cfg.Prefs.Str("imageShrink"); mode != slim.Off && strings.EqualFold(filepath.Ext(path), ".png") {
 		if data, err := os.ReadFile(path); err == nil {
 			if small, ext, err := slim.PNG(data, mode); err == nil {
@@ -616,11 +649,11 @@ func (c *Core) sendFile(path, name string, clip, temporary bool) {
 			}
 		}
 	}
-	if _, err := c.tr.SendFile(path, name, clip, temporary); err != nil {
+	if _, err := c.tr.SendPart(path, name, part, clip, temporary); err != nil {
 		if temporary {
 			os.Remove(path)
 		}
-		if !clip {
+		if !clip && err != files.ErrCancelled {
 			c.Say("Couldn't read " + name)
 		}
 	}
@@ -669,13 +702,24 @@ func (c *Core) needIcon(pkg string) {
 
 func (c *Core) progress(p files.Progress) {
 	c.mu.Lock()
-	if p.Done {
-		c.s.Transfer = nil
-	} else {
+	i := slices.IndexFunc(c.s.Transfers, func(q files.Progress) bool { return q.ID == p.ID })
+	switch {
+	case p.Done:
+		if i >= 0 {
+			c.s.Transfers = slices.Delete(slices.Clone(c.s.Transfers), i, i+1)
+		}
 		pp := p
-		c.s.Transfer = &pp
+		c.s.Ended = &pp
+	case i >= 0:
+		c.s.Transfers = slices.Clone(c.s.Transfers)
+		c.s.Transfers[i] = p
+	default:
+		c.s.Transfers = append(slices.Clone(c.s.Transfers), p)
 	}
 	c.mu.Unlock()
+	if p.Done && p.Cancelled {
+		c.Say(files.Outcome(p)) // said once for the batch; its files' own ends say nothing
+	}
 	c.changed()
 }
 
@@ -690,6 +734,8 @@ func (c *Core) transferDone(r files.Result) {
 		}
 	case r.Photo != "":
 		c.photoArrived(r)
+	case r.Cancelled:
+		// Not a failure: the batch's end says it (progress), with no notification.
 	default:
 		c.Say(r.Note)
 		if !r.Sending && r.OK {

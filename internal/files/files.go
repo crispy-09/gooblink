@@ -74,14 +74,21 @@ const (
 // spaceCheckEvery: while a file arrives, the free space is looked at again after this much.
 var spaceCheckEvery int64 = 64 << 20
 
-// Progress is one file crossing.
+// Progress is one batch crossing: a file, or several sent together (batch.go). Words (words.go) puts it in words.
 type Progress struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
+	ID          string  `json:"id"`   // the batch's id (a lone file's own id): what Cancel takes
+	Name        string  `json:"name"` // the file crossing now
 	Sending     bool    `json:"sending"`
 	Fraction    float64 `json:"fraction"`
-	SecondsLeft int     `json:"secondsLeft"` // -1 until there is a speed to judge by
+	SecondsLeft int     `json:"secondsLeft"` // -1 until there is a speed to judge by; from a smoothed speed
+	Bytes       int64   `json:"bytes"`       // crossed so far, all files of the batch
+	Total       int64   `json:"total"`       // their sizes (0: not known)
+	Index       int     `json:"index"`       // the file crossing now, from 1 …
+	Count       int     `json:"count"`       // … of how many
 	Done        bool    `json:"done"`
+	OK          bool    `json:"ok,omitempty"`        // with Done: every file arrived
+	Cancelled   bool    `json:"cancelled,omitempty"` // with Done: cancelled (here or on the phone)
+	ByPhone     bool    `json:"byPhone,omitempty"`   // with Cancelled: on the phone
 }
 
 // Result is a finished transfer.
@@ -95,6 +102,8 @@ type Result struct {
 	Clip    bool   // a copied picture (no notice; goes to the clipboard)
 	Photo   string // the photo request it answers
 	Via     string
+	// Cancelled: stopped by a cancel, here or (ByPhone) on the phone; Note says so. Not a failure to report.
+	Cancelled, ByPhone bool
 }
 
 type job struct {
@@ -109,6 +118,15 @@ type job struct {
 	triedDirect bool
 	active      bool
 	timer       *time.Timer
+
+	batch     string // its batch (batch.go); n of of
+	n, of     int
+	cancelled bool          // cancelled, here or (byPeer) by the phone
+	byPeer    bool          //
+	committed bool          // receiving: kept whole (past cancelling); sending: the last piece written
+	late      bool          // sending: cancelled here after the last piece went; the phone's file_done decides
+	stop      func()        // closes the data connection, while a goroutine serves it
+	gone      chan struct{} // closed when cancelled
 }
 
 // Transfers runs the computer's side of every transfer.
@@ -121,6 +139,10 @@ type Transfers struct {
 	port   int
 	conns  chan struct{} // at most maxConns connections served at once
 	photos map[string]bool
+
+	emit    sync.Mutex // progress goes out in order, one at a time
+	batches map[string]*batch
+	gone    map[string]time.Time // batches cancelled lately
 }
 
 // New makes the transfers; nothing listens until a file is to cross.
@@ -164,7 +186,7 @@ func New(cfg Config) *Transfers {
 		cfg.MarkDownloaded = func(string) {}
 	}
 	return &Transfers{cfg: cfg, jobs: map[string]*job{}, photos: map[string]bool{}, lns: map[string]net.Listener{},
-		conns: make(chan struct{}, maxConns)}
+		conns: make(chan struct{}, maxConns), batches: map[string]*batch{}, gone: map[string]time.Time{}}
 }
 
 // Busy reports whether any transfer is under way.
@@ -278,17 +300,31 @@ func newID() string {
 // SendFile offers a file to the phone. clip marks a copied picture (said nothing about, never worth a direct
 // link); temporary files are removed once done.
 func (t *Transfers) SendFile(path, name string, clip, temporary bool) (string, error) {
+	return t.SendPart(path, name, Part{}, clip, temporary)
+}
+
+// SendPart offers a file that is one of several sent together (part.Batch; ErrCancelled once that is cancelled).
+func (t *Transfers) SendPart(path, name string, part Part, clip, temporary bool) (string, error) {
 	fi, err := os.Stat(path)
 	if err != nil || !fi.Mode().IsRegular() {
 		return "", fmt.Errorf("couldn't read %s", name)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	j := &job{id: newID(), key: proto.Random(32), send: path, name: name, size: fi.Size(), clip: clip, temporary: temporary}
+	if t.cancelledBatch(part.Batch) {
+		return "", ErrCancelled
+	}
+	j := &job{id: newID(), key: proto.Random(32), send: path, name: name, size: fi.Size(), clip: clip, temporary: temporary,
+		batch: part.Batch, n: part.N, of: part.Of, gone: make(chan struct{})}
 	t.jobs[j.id] = j
+	t.join(j, true)
 	t.offer(j, false)
+	go t.show(j.batch)
 	return j.id, nil
 }
+
+// NewBatch is an id for files sent together.
+func NewBatch() string { return newID() }
 
 // ExpectPhoto notes a photo asked of the phone (photo_req): the file that comes with this tag is it.
 func (t *Transfers) ExpectPhoto(id string) { t.mu.Lock(); t.photos[id] = true; t.mu.Unlock() }
@@ -318,6 +354,15 @@ func (t *Transfers) Incoming(m proto.Msg) {
 	if _, dup := t.jobs[id]; dup {
 		return
 	}
+	batch := m.Str("batch")
+	if batch != "" && !validID(batch) {
+		batch = ""
+	}
+	if t.cancelledBatch(batch) {
+		// One more file of a batch cancelled here: the phone is told again, and nothing is taken.
+		t.cfg.Send(proto.M("file_cancel", "id", id, "batch", batch))
+		return
+	}
 	size := m.Int("size", 0)
 	if why := t.tooBig(size, clip, photo != ""); why != "" {
 		t.cfg.Send(proto.M("file_refused", "id", id, "why", why))
@@ -325,9 +370,14 @@ func (t *Transfers) Incoming(m proto.Msg) {
 		go t.cfg.OnDone(Result{ID: id, Name: name, Note: name + " wasn't taken: " + why, Clip: clip, Photo: photo})
 		return
 	}
-	j := &job{id: id, key: proto.Random(32), name: name, size: size, clip: clip, photo: photo}
+	j := &job{id: id, key: proto.Random(32), name: name, size: size, clip: clip, photo: photo, gone: make(chan struct{})}
+	if batch != "" {
+		j.batch, j.n, j.of = batch, int(min(max(m.Int("n", 1), 1), 10000)), int(min(max(m.Int("of", 1), 1), 10000))
+	}
 	t.jobs[id] = j
+	t.join(j, false)
 	t.offer(j, false)
+	go t.show(j.batch)
 }
 
 // tooBig says why a file of this announced size (-1 or 0: not said) can't be taken now, or "". Called with t.mu held.
@@ -390,6 +440,9 @@ func (t *Transfers) offer(j *job, direct bool) {
 	}
 	if j.clip {
 		m["tag"] = "clip"
+	}
+	if j.batch != "" && j.batch != j.id {
+		m["batch"], m["n"], m["of"] = j.batch, j.n, j.of
 	}
 	switch t.cfg.Route() {
 	case RouteBluetooth:
@@ -506,7 +559,7 @@ func (t *Transfers) ChannelOffered(m proto.Msg) {
 		idle := time.AfterFunc(idleLimit, func() { c.Close() })
 		touch := func() { idle.Reset(idleLimit) }
 		t.serve(wire{r: bufio.NewReaderSize(c, chunk+64), w: c, close: func() { idle.Stop(); time.Sleep(300 * time.Millisecond); c.Close() },
-			piece: btChunk, via: "bluetooth", touch: touch})
+			piece: btChunk, via: "bluetooth", touch: touch, abort: func() { c.Close() }})
 	}()
 }
 
@@ -519,8 +572,16 @@ func (t *Transfers) Finished(m proto.Msg) {
 	if j == nil || j.send == "" {
 		return
 	}
+	t.mu.Lock()
+	late := j.late
+	if late && !m.Bool("ok", false) {
+		j.cancelled = true // the phone threw it away: cancelled after all
+	}
+	t.mu.Unlock()
 	if m.Bool("ok", false) {
-		t.finish(id, true, "Sent "+j.name+" to the phone", "", "")
+		t.finish(id, true, "Sent "+j.name+" to the phone", "", "") // a cancel that came too late: it is there
+	} else if late {
+		t.finishCancelled(j)
 	} else {
 		why := m.Str("err")
 		if why == "" {
@@ -559,8 +620,12 @@ func (t *Transfers) finish(id string, ok bool, note, path, via string) {
 	if j.temporary && j.send != "" {
 		os.Remove(j.send)
 	}
+	t.mu.Lock()
+	cancelled, byPeer := j.cancelled, j.byPeer
+	t.mu.Unlock()
 	t.cfg.OnDone(Result{ID: id, Name: j.name, Sending: j.send != "", OK: ok, Note: note,
-		Path: path, Clip: j.clip, Photo: j.photo, Via: via})
+		Path: path, Clip: j.clip, Photo: j.photo, Via: via, Cancelled: cancelled, ByPhone: byPeer})
+	t.ended(j, ok)
 }
 
 // ---- the connection ----
@@ -595,12 +660,14 @@ type wire struct {
 	piece int
 	via   string
 	touch func() // pushes the deadline on (TCP)
+	abort func() // closes the connection at once (a cancel)
 }
 
 func (t *Transfers) serveTCP(c net.Conn) {
 	touch := func() { c.SetDeadline(time.Now().Add(idleLimit)) }
 	touch()
-	t.serve(wire{r: bufio.NewReaderSize(c, chunk+64), w: c, close: func() { c.Close() }, piece: chunk, via: "wifi", touch: touch})
+	t.serve(wire{r: bufio.NewReaderSize(c, chunk+64), w: c, close: func() { c.Close() }, piece: chunk, via: "wifi", touch: touch,
+		abort: func() { c.Close() }})
 }
 
 func (t *Transfers) serve(w wire) {
@@ -616,11 +683,14 @@ func (t *Transfers) serve(w wire) {
 	verb, id := string(head[:3]), string(head[4:40])
 	t.mu.Lock()
 	j := t.jobs[id]
-	if j == nil || j.active {
+	if j == nil || j.active || j.cancelled {
 		t.mu.Unlock()
 		return
 	}
 	j.active = true
+	if w.abort != nil {
+		j.stop = w.abort
+	}
 	t.mu.Unlock()
 	s, _ := proto.NewSealer(j.key)
 	switch {
@@ -630,80 +700,87 @@ func (t *Transfers) serve(w wire) {
 		t.servePut(w, j, s)
 	default:
 		t.mu.Lock()
-		j.active = false
+		j.active, j.stop = false, nil
+		c := j.cancelled
 		t.mu.Unlock()
+		if c {
+			t.finishCancelled(j)
+		}
 	}
 }
 
-type meter struct {
-	t     *Transfers
-	p     Progress
-	total int64
-	began time.Time
-	shown time.Time
-	quiet bool
-}
+// stopped is how the goroutine serving a job ends when the connection failed: cancelled (finished as such), or
+// not, and then the caller says what went wrong.
+func (t *Transfers) stopped(j *job) bool { return t.broke(j) }
 
-func (t *Transfers) meter(j *job, sending bool) *meter {
-	return &meter{t: t, p: Progress{ID: j.id, Name: j.name, Sending: sending, SecondsLeft: -1}, total: j.size, began: time.Now(), quiet: j.clip}
-}
-
-func (m *meter) at(done int64) {
-	now := time.Now()
-	if m.quiet || m.total <= 0 || (now.Sub(m.shown) < 500*time.Millisecond && done < m.total) {
-		return
-	}
-	m.shown = now
-	m.p.Fraction = min(1, float64(done)/float64(m.total))
-	el := now.Sub(m.began).Seconds()
-	m.p.SecondsLeft = -1
-	if el > 1 && done > 0 {
-		m.p.SecondsLeft = int(float64(m.total-done)/(float64(done)/el) + 0.999)
-	}
-	m.t.cfg.OnProgress(m.p)
-}
-
-func (m *meter) end() {
-	if !m.quiet {
-		m.p.Done = true
-		m.t.cfg.OnProgress(m.p)
+// served is how it ends otherwise: a cancel that came after the last piece still has to be finished.
+func (t *Transfers) served(j *job) {
+	t.mu.Lock()
+	j.stop = nil
+	c := j.cancelled
+	t.mu.Unlock()
+	if c {
+		t.finishCancelled(j)
 	}
 }
 
 func (t *Transfers) serveGet(w wire, j *job, s *proto.Sealer) {
 	f, err := os.Open(j.send)
 	if err != nil {
+		t.served(j)
 		t.finish(j.id, false, "Couldn't open "+j.name, "", "")
 		return
 	}
 	defer f.Close()
-	m := t.meter(j, true)
-	defer m.end()
 	buf := make([]byte, w.piece)
 	var sent int64
 	for {
 		n, rerr := io.ReadFull(f, buf)
 		if rerr != nil && rerr != io.ErrUnexpectedEOF && rerr != io.EOF {
+			t.served(j)
 			t.finish(j.id, false, "Couldn't read "+j.name, "", "")
 			return
+		}
+		if n == 0 {
+			// The last piece: once it is written the file is the phone's to keep or drop, and a cancel from
+			// here is too late (one from the phone still counts: it hasn't kept it).
+			t.mu.Lock()
+			c := j.cancelled
+			j.committed = !c
+			t.mu.Unlock()
+			if c {
+				t.served(j)
+				return
+			}
 		}
 		sealed := s.Seal(buf[:n])
 		var hdr [4]byte
 		binary.BigEndian.PutUint32(hdr[:], uint32(len(sealed)))
 		w.touch()
 		if _, err := w.w.Write(append(hdr[:], sealed...)); err != nil {
-			t.finish(j.id, false, j.name+": the connection to the phone broke", "", "")
+			if !t.stopped(j) {
+				t.finish(j.id, false, j.name+": the connection to the phone broke", "", "")
+			}
 			return
 		}
 		if n == 0 {
 			break // an empty piece, sealed, ends the file
 		}
 		sent += int64(n)
-		m.at(sent)
+		t.moved(j, sent)
 	}
+	t.served(j)
 	// The phone says over Bluetooth whether it has it all (file_done).
 	id := j.id
 	time.AfterFunc(t.cfg.ConfirmTimeout, func() {
+		t.mu.Lock()
+		late := j.late
+		j.cancelled = j.cancelled || late
+		t.mu.Unlock()
+		if late {
+			t.finishCancelled(j)
+			return
+		}
 		t.finish(id, false, j.name+" was sent, but the phone never confirmed it", "", "")
 	})
 }
@@ -742,11 +819,10 @@ func (t *Transfers) servePut(w wire, j *job, s *proto.Sealer) {
 	part := filepath.Join(dir, "."+j.id+".gooblink-part")
 	out, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
+		t.served(j)
 		t.finish(j.id, false, "Couldn't write to "+dir, "", "")
 		return
 	}
-	m := t.meter(j, false)
-	defer m.end()
 	var total, checked int64
 	ended := false
 	tooBig := ""
@@ -788,17 +864,29 @@ func (t *Transfers) servePut(w wire, j *job, s *proto.Sealer) {
 		if _, err := out.Write(plain); err != nil {
 			break
 		}
-		m.at(total)
+		t.moved(j, total)
 	}
 	cerr := out.Close()
+	if ended && cerr == nil {
+		// Whole: kept from here on, unless a cancel came first.
+		t.mu.Lock()
+		ended = !j.cancelled
+		j.committed = ended
+		t.mu.Unlock()
+	}
 	if !ended || cerr != nil {
-		os.Remove(part)
-		if tooBig == "" {
-			tooBig = j.name + " didn't arrive whole"
+		os.Remove(part) // nothing half-written stays
+		if tooBig != "" {
+			t.served(j)
+			t.finish(j.id, false, tooBig, "", "")
+			return
 		}
-		t.finish(j.id, false, tooBig, "", "")
+		if !t.stopped(j) {
+			t.finish(j.id, false, j.name+" didn't arrive whole", "", "")
+		}
 		return
 	}
+	t.served(j)
 	w.w.Write([]byte{1})
 	// Don't overwrite: "photo.jpg" becomes "photo 2.jpg".
 	safe := SafeName(j.name)
