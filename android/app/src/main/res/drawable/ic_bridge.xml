@@ -1,6 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The small icon of the app's notifications and tiles: the launcher icon's mark in one colour (a laptop and a
+     phone with a :3), filling the 24 dp box. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M4,3h5a1.5,1.5 0,0 1,1.5 1.5v15a1.5,1.5 0,0 1,-1.5 1.5H4a1.5,1.5 0,0 1,-1.5 -1.5v-15A1.5,1.5 0,0 1,4 3zM4.5,5v13h4V5zM14,7h7a1,1 0,0 1,1 1v8h1v2H12v-2h1V8a1,1 0,0 1,1 -1zM15,9v7h5V9z" />
+    android:viewportWidth="1024" android:viewportHeight="1024">
+    <group android:pivotX="495" android:pivotY="537" android:scaleX="1.5" android:scaleY="1.5" android:translateX="17" android:translateY="-25">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="34" android:pathData="M556,618H278a40,40 0,0 1,-40,-40V362a40,40 0,0 1,40,-40h360a40,40 0,0 1,40,40v34" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M206,640h336v44H206a22,22 0,0 1,0,-44z" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="34" android:pathData="M617,413h128a44,44 0,0 1,44,44v234a44,44 0,0 1,-44,44h-128a44,44 0,0 1,-44,-44v-234a44,44 0,0 1,44,-44z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M619.12,553.2a12.48,12.48 0,1 0,24.96,0a12.48,12.48 0,1 0,-24.96,0zM717.92,553.2a12.48,12.48 0,1 0,24.96,0a12.48,12.48 0,1 0,-24.96,0z" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="10.4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M639.4,584.4q20.8,32.24 41.6,0q20.8,32.24 41.6,0" />
+        </group>
 </vector>
