@@ -156,6 +156,7 @@ type mediaState struct {
 	wokeAt       time.Time   // when this computer woke, until the offer after waking is made
 	carryOn      *PhoneMedia // the offer after waking, while it stands
 	carryOnUntil time.Time
+	startTaken   bool // the next hand-over here plays even a song the phone had paused (the offer after waking)
 }
 
 func (c *Core) startMedia() {
@@ -665,8 +666,12 @@ func (c *Core) takeFromPhone(queue []QueueItem, exposed bool) {
 	if !exposed && len(queue) == 0 {
 		c.Say("Looking for " + pm.Title + "… (" + pm.App + " keeps its queue to itself)")
 	}
+	c.mu.Lock()
+	start := c.media.startTaken
+	c.media.startTaken = false
+	c.mu.Unlock()
 	if !pm.Playing {
-		c.playHere(pm, queue, true)
+		c.playHere(pm, queue, !start)
 		return
 	}
 	// Playing: the song is made ready here, paused, and only then do the two change places, so the phone stops
@@ -827,6 +832,9 @@ func (c *Core) moveToPhone(from string) {
 // Called with c.mu held.
 func (c *Core) leftBehind() *PhoneMedia {
 	l := c.media.left
+	if p := c.cfg.Prefs; !c.media.wokeAt.IsZero() && time.Since(c.media.wokeAt) < wakeSettle && p.Bool("offerOnWake") {
+		return nil // just woken: the link is on its way back, and the offer after waking follows it
+	}
 	if l == nil || !l.Playing || c.s.Link.Phase == link.PhaseReady || l.Title == "" || !c.cfg.Prefs.Bool("handoff") ||
 		!c.cfg.Prefs.Bool("offerLeftBehind") || time.Since(l.At) > 24*time.Hour {
 		return nil
@@ -865,6 +873,9 @@ func (c *Core) TakeLeftBehind() {
 var (
 	carryOnWindow = time.Minute
 	carryOnShown  = 20 * time.Second
+	// wakeSettle is how long after waking the left-behind offer waits for the link, so the Touch Bar isn't given
+	// that offer and then, seconds later, the one after waking.
+	wakeSettle = 30 * time.Second
 )
 
 // computerWoke starts the one offer this wake may make.
@@ -872,6 +883,7 @@ func (c *Core) computerWoke() {
 	c.mu.Lock()
 	c.media.wokeAt, c.media.carryOn = time.Now(), nil
 	c.mu.Unlock()
+	time.AfterFunc(wakeSettle, c.changed) // the left-behind offer, held back meanwhile, if the phone stayed away
 }
 
 // computerSleeps withdraws the offer.
@@ -882,7 +894,7 @@ func (c *Core) computerSleeps() {
 }
 
 // checkCarryOn makes or withdraws the offer after waking: made once per wake, within carryOnWindow, when the link
-// is ready, the phone plays, nothing plays here and the screen is unlocked; withdrawn when any of that stops
+// is ready, the phone's player has a song (playing or paused), nothing plays here and the screen is unlocked; withdrawn when any of that stops
 // being so, the moving-music switches go off, or carryOnShown has passed. Runs before the windows hear of a change.
 func (c *Core) checkCarryOn() {
 	p := c.cfg.Prefs
@@ -890,7 +902,7 @@ func (c *Core) checkCarryOn() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	pm := c.s.PhoneMedia
-	ok := on && c.s.Link.Phase == link.PhaseReady && pm != nil && pm.Playing && pm.Title != "" &&
+	ok := on && c.s.Link.Phase == link.PhaseReady && pm != nil && pm.Title != "" &&
 		(c.s.Computer == nil || !c.s.Computer.Playing) && !c.presence.screenLocked && !c.presence.asleep
 	if c.media.carryOn != nil {
 		if !ok || !time.Now().Before(c.media.carryOnUntil) {
@@ -909,6 +921,9 @@ func (c *Core) checkCarryOn() {
 
 // TakeCarryOn answers the offer after waking: the phone's music moves here as with MoveToComputer.
 func (c *Core) TakeCarryOn() {
+	c.mu.Lock()
+	c.media.startTaken = true // "Play Here" on a song the phone had paused plays it here
+	c.mu.Unlock()
 	c.DeclineCarryOn()
 	c.MoveToComputer()
 }

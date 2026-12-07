@@ -250,6 +250,13 @@ func (p *Plugin) fromLink(m Msg) {
 		if a := str(m, "artist"); a != "" {
 			what += " · " + a
 		}
+		if p.cur != nil {
+			// The offer already up changes (left behind, then the phone is back): the same banner, redrawn, and
+			// no second takeover, which GoobBar would refuse so soon after the first.
+			p.cur.text, p.cur.live = what, boolean(m, "live")
+			p.bar.Send(Msg{"type": "render", "items": p.items(p.cur, "")})
+			return
+		}
 		p.show(&banner{kind: "handoff", title: "Carry on here?", text: what, live: boolean(m, "live")}, "")
 	}
 }
@@ -307,8 +314,8 @@ func (p *Plugin) show(b *banner, pkg string) {
 				if p.cur != nil && p.cur.gen == gen {
 					p.cur = nil
 					p.toast(oneLine(b), "", 4, false) // another plugin holds the bar, or it is too soon
-					// A call or a code is worth the bar once GoobBar allows it again, if it is still there.
-					if (b.kind == "call" || b.kind == "code") && wait > 0 && wait <= 20*time.Second {
+					// A call, a code or the offer to carry on is worth the bar once GoobBar allows it again, if it is still there.
+					if (b.kind == "call" || b.kind == "code" || b.kind == "handoff") && wait > 0 && wait <= 20*time.Second {
 						p.waiting = b
 						time.AfterFunc(wait+200*time.Millisecond, func() {
 							p.post(func() {

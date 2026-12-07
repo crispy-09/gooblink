@@ -1238,6 +1238,19 @@ func wakeRig(t *testing.T, set map[string]any) *rig {
 
 func offered(r *rig) bool { co := r.c.Snapshot().CarryOn; return co != nil && co.Title == "Phone Song" }
 
+// A song the phone had paused is offered after waking too, and taking it brings it here.
+func TestOfferAfterWakeWithThePhonePaused(t *testing.T) {
+	r := newRig(t, nil)
+	r.quietHere(t)
+	r.phone.SetMedia(phoneSong(false))
+	r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
+	r.scr.sleep()
+	r.scr.wake()
+	r.wait(t, "offered after waking", func() bool { return offered(r) })
+	r.c.TakeCarryOn()
+	r.wait(t, "played here", func() bool { r.media.mu.Lock(); defer r.media.mu.Unlock(); return len(r.media.played) == 1 })
+}
+
 func TestOfferAfterWakeOnceAndTaken(t *testing.T) {
 	r := wakeRig(t, nil)
 	r.wait(t, "offered after waking", func() bool { return offered(r) })
@@ -1269,7 +1282,7 @@ func TestOfferAfterWakeWithdrawn(t *testing.T) {
 		t.Parallel()
 		r := wakeRig(t, nil)
 		r.wait(t, "offered", func() bool { return offered(r) })
-		r.phone.SetMedia(phoneSong(false))
+		r.phone.SetMedia(nil)
 		r.wait(t, "withdrawn", func() bool { return r.c.Snapshot().CarryOn == nil })
 	})
 	t.Run("music starts here", func(t *testing.T) {
@@ -1350,16 +1363,6 @@ func TestOfferAfterWakeNeeds(t *testing.T) {
 		t.Parallel()
 		r := newRig(t, nil)
 		r.phone.SetMedia(phoneSong(true))
-		r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
-		r.scr.sleep()
-		r.scr.wake()
-		check(t, r)
-	})
-	t.Run("phone paused", func(t *testing.T) {
-		t.Parallel()
-		r := newRig(t, nil)
-		r.quietHere(t)
-		r.phone.SetMedia(phoneSong(false))
 		r.wait(t, "phone media", func() bool { return r.c.Snapshot().PhoneMedia != nil })
 		r.scr.sleep()
 		r.scr.wake()
