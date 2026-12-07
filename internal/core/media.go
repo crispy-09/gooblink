@@ -371,9 +371,13 @@ func (c *Core) mediaMessage(m proto.Msg) {
 		if m.Str("to") == "mac" {
 			c.mu.Lock()
 			late := m.Bool("req", false) && c.media.handoffAsked.IsZero()
+			var answered time.Duration
+			if !c.media.handoffAsked.IsZero() {
+				answered = time.Since(c.media.handoffAsked)
+			}
 			c.media.handoffAsked = time.Time{}
 			c.mu.Unlock()
-			c.cfg.Log(fmt.Sprintf("hand-over here: the phone sent %d songs up next (queue shown by its player: %v)", len(m.List("queue")), m.Bool("exposed", true)))
+			c.cfg.Log(fmt.Sprintf("hand-over here: the phone sent %d songs up next after %d ms (queue shown by its player: %v)", len(m.List("queue")), answered.Milliseconds(), m.Bool("exposed", true)))
 			if !late {
 				go c.takeFromPhone(queueItems(m.List("queue")), m.Bool("exposed", true))
 			}
@@ -447,6 +451,7 @@ func (c *Core) phoneMedia(m proto.Msg) {
 	// Moving to the phone: once its player plays the song, this computer stops.
 	if c.media.moving != "" && pm.Playing && heur.SameSong(pm.Title, c.media.moving) && time.Now().Before(c.media.movingUntil) {
 		c.media.moving = ""
+		c.cfg.Log(fmt.Sprintf("hand-over to the phone: it plays the song %d ms after being asked", time.Since(c.media.movingUntil.Add(-15*time.Second)).Milliseconds()))
 		go c.computerCommand("pause", 0)
 	}
 }
@@ -584,10 +589,12 @@ func (c *Core) takeFromPhone(queue []QueueItem, exposed bool) {
 	}
 	// Playing: the song is made ready here, paused, and only then do the two change places, so the phone stops
 	// as this computer starts rather than both sounding while the song is looked up and opened.
+	began := time.Now()
 	id, same := c.playHere(pm, queue, true)
 	if id == "" {
 		return
 	}
+	opened := time.Since(began)
 	c.mu.Lock()
 	wait := c.media.phoneDelay
 	if wait <= 0 {
@@ -617,8 +624,8 @@ func (c *Core) takeFromPhone(queue []QueueItem, exposed bool) {
 	time.Sleep(time.Until(at.Add(-swapOverlap))) // this computer starts a little before: a short overlap, never a gap
 	p0 := time.Now()
 	command("play", 0)
-	c.cfg.Log(fmt.Sprintf("hand-over here: seek took %d ms, pause sent %d ms before the moment, play sent %d ms before it and took %d ms",
-		seeked.Milliseconds(), wait.Milliseconds(), at.Sub(p0).Milliseconds(), time.Since(p0).Milliseconds()))
+	c.cfg.Log(fmt.Sprintf("hand-over here: opening the song took %d ms, seek took %d ms, pause sent %d ms before the moment, play sent %d ms before it and took %d ms",
+		opened.Milliseconds(), seeked.Milliseconds(), wait.Milliseconds(), at.Sub(p0).Milliseconds(), time.Since(p0).Milliseconds()))
 }
 
 // swapLead is how far ahead a hand-over to this computer plans the change; swapOverlap how much earlier than the

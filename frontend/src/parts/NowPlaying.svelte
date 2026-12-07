@@ -24,6 +24,12 @@
   const ready = $derived(view.link?.phase === 'ready')
   const phone = $derived(ready && settings.showPhoneMedia ? view.phoneMedia : null)
   const here = $derived(view.computerMedia)
+  // The menu bar panel shows one card: the device that plays (the phone's when both or neither do). Its hand-over
+  // button says where the music would go; with both playing, the card offers both ways.
+  const hereOnly = $derived(compact && phone && here && here.playing && !phone.playing)
+  const showPhone = $derived(phone && !hereOnly)
+  const showHere = $derived(here && (!compact || !phone || hereOnly))
+  const both = $derived(compact && phone && here && phone.playing && here.playing && settings.handoff)
   // The phone gone while it played: offered to carry on here.
   const left = $derived(!ready && settings.handoff && settings.offerLeftBehind ? view.leftBehind : null)
 
@@ -63,6 +69,7 @@
         <IconButton icon={m.playing ? Pause : Play} size="sm" label={m.playing ? 'Pause' : 'Play'} onclick={() => Link.PhoneCommand(m.playing ? 'pause' : 'play', 0, '')} />
         <IconButton icon={SkipForward} size="sm" label="Next" onclick={() => Link.PhoneCommand('next', 0, '')} />
         {#if settings.handoff}<IconButton icon={MonitorDown} size="sm" label="Play on this computer" onclick={() => Link.MoveToComputer()} />{/if}
+        {#if both}<IconButton icon={Smartphone} size="sm" label="Play this computer's music on the phone" onclick={() => Link.MoveToPhone()} />{/if}
       {:else}
         <IconButton icon={SkipBack} size="sm" label="Previous" onclick={() => Link.ComputerCommand('previous', 0)} />
         <IconButton icon={m.playing ? Pause : Play} size="sm" label={m.playing ? 'Pause' : 'Play'} onclick={() => Link.ComputerCommand(m.playing ? 'pause' : 'play', 0)} />
@@ -75,7 +82,7 @@
 
 {#if phone || here || left}
   <div class="playing">
-    {#if phone}{@render card(phone, 'phone', phone.art)}{/if}
+    {#if showPhone}{@render card(phone, 'phone', phone.art)}{/if}
     {#if left}
       <div class="card" class:compact>
         {#if left.art}<img class="art" src={left.art} alt="" />{:else}<div class="art blank"><Smartphone size={18} strokeWidth={2} aria-hidden="true" /></div>{/if}
@@ -88,7 +95,7 @@
         </div>
       </div>
     {/if}
-    {#if here}{@render card(here, 'computer', here.art)}{/if}
+    {#if showHere}{@render card(here, 'computer', here.art)}{/if}
   </div>
   <Menu bind:open={playersOpen} anchor={playersAnchor} items={players} label="The phone's players" />
 {/if}
