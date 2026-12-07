@@ -76,8 +76,16 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation(project(":goobkit"))
-    // Nothing's Glyph Matrix SDK, for file progress on the back of the phone.
-    implementation(files("libs/glyph-matrix-sdk-2.0.aar"))
+    // Nothing's Glyph Matrix SDK, for file progress on the back of the phone. Its licence doesn't allow passing it
+    // on, so it is not in this repository: get it from Nothing's Glyph Matrix Developer Kit and put it in app/libs/.
+    val glyphSdk = file("libs/glyph-matrix-sdk-2.0.aar")
+    if (!glyphSdk.exists()) {
+        throw GradleException(
+            "Missing ${glyphSdk.path}: download glyph-matrix-sdk-2.0.aar from Nothing's Glyph Matrix Developer Kit " +
+                "(github.com/Nothing-Developer-Programme/GlyphMatrix-Developer-Kit) and put it there. See android/README.md."
+        )
+    }
+    implementation(files(glyphSdk))
     testImplementation("junit:junit:4.13.2")
     // Screens drawn off the phone (ScreenshotTest): Robolectric with native graphics, and Compose's test rule.
     testImplementation("org.robolectric:robolectric:4.18.1")

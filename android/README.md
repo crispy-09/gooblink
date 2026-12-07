@@ -10,7 +10,7 @@ It came from the legacy app's phone half (at its commit `abe827e`; the first com
 | --- | --- |
 | `app/` | The app (`dev.gooblink`): `Bridge.kt` (pairing, session, messages), `BleLink.kt`, `Proto.kt`, `NotifListener.kt`, `Media.kt`, `Continuity.kt`, `Services.kt`, `Glyph.kt` as in the legacy app; `Share.kt` (the share-sheet targets, their checks and confirmation); `Words.kt` (a transfer in words, and files sent together followed as one batch); `MainActivity.kt` (permissions, actions, which screen) and `Screens.kt` (the screens). |
 | `goobkit/` | GoobKit for Compose (`dev.goob.kit`): `GoobTokens.kt` (GoobKit's `android/GoobTokens.kt`, with `cardBorder` and `GoobRadii.card` added), `Hct.kt` and `Palette.kt` (`paletteFromSeed` ported), `SuiteTheme.kt` (light/dark, where the colour comes from, and a colour shared by the computer), `Components.kt` (the pane on the frame, cards, groups, rows, switch, pill buttons, quick-action tiles, notices, segmented control, dialog, menu), `Icons.kt` (Lucide). Licences of the ported code in `goobkit/licenses/`. |
-| `app/libs/glyph-matrix-sdk-2.0.aar` | Nothing's Glyph Matrix SDK, for file progress on the back of Nothing phones (as in the legacy app). |
+| `app/libs/glyph-matrix-sdk-2.0.aar` | **Not in the repository; you supply it.** Nothing's Glyph Matrix SDK, for file progress on the back of Nothing phones. Its licence doesn't allow redistribution: download `glyph-matrix-sdk-2.0.aar` from Nothing's Glyph Matrix Developer Kit (github.com/Nothing-Developer-Programme/GlyphMatrix-Developer-Kit) and put it in `app/libs/` before building; the build stops with this instruction when it is missing. |
 
 ## Building
 
