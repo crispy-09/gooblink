@@ -238,6 +238,9 @@ func (p *Plugin) fromLink(m Msg) {
 		p.toast(text, map[bool]string{true: "arrow.up.doc", false: "arrow.down.doc"}[sending], 2, false)
 	case "handoff":
 		if boolean(m, "gone") {
+			if p.waiting != nil && p.waiting.kind == "handoff" {
+				p.waiting = nil
+			}
 			if p.cur != nil && p.cur.kind == "handoff" {
 				p.release()
 			}
@@ -313,7 +316,12 @@ func (p *Plugin) show(b *banner, pkg string) {
 			p.post(func() {
 				if p.cur != nil && p.cur.gen == gen {
 					p.cur = nil
-					p.toast(oneLine(b), "", 4, false) // another plugin holds the bar, or it is too soon
+					p.bar.Send(Msg{"type": "render", "items": []Msg{}}) // nothing of the banner stays drawn without the bar
+					// Another plugin holds the bar, or it is too soon: a toast instead. Not for the offer to carry
+					// on, which is nothing without its buttons: it waits for the bar or isn't shown.
+					if b.kind != "handoff" {
+						p.toast(oneLine(b), "", 4, false)
+					}
 					// A call, a code or the offer to carry on is worth the bar once GoobBar allows it again, if it is still there.
 					if (b.kind == "call" || b.kind == "code" || b.kind == "handoff") && wait > 0 && wait <= 20*time.Second {
 						p.waiting = b
