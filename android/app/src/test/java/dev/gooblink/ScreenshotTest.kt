@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isDialog
 import dev.goob.kit.Appearance
 import dev.goob.kit.ColourSource
 import dev.goob.kit.GoobAccent
@@ -23,7 +24,7 @@ import java.io.File
 
 /**
  * Draws every screen with made-up state, light and dark, into app/build/screenshots (or -Dscreenshots=<folder>),
- * so the look can be checked without a phone. Nothing here talks to Bridge or Bluetooth.
+ * so the look can be checked without a phone; also the Forget dialog, and a small phone (320 dp) at 200 % font size. Nothing here talks to Bridge or Bluetooth.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -52,18 +53,22 @@ class ScreenshotTest(private val appearance: Appearance) {
     private val missing = Perms(listener = false, background = false, root = false)
     private val prefs = PhonePrefs(hasGlyph = true)
 
-    private fun shot(name: String, choice: ThemeChoice, shared: SharedColour? = null, content: @Composable () -> Unit) {
+    private fun shot(name: String, choice: ThemeChoice, shared: SharedColour? = null, dialog: Boolean = false, content: @Composable () -> Unit) {
         rule.setContent { GoobSuiteTheme(choice, GoobAccent.Teal, shared, content) }
         rule.waitForIdle()
-        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val node = if (dialog) rule.onNode(isDialog()) else rule.onRoot()
+        val bmp = node.captureToImage().asAndroidBitmap()
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun both(name: String, source: ColourSource = ColourSource.Custom, content: @Composable () -> Unit) {
+    private fun both(name: String, source: ColourSource = ColourSource.Custom, dialog: Boolean = false, content: @Composable () -> Unit) {
         // A fixed seed (the suite's blue preset) for "custom", so the pictures don't depend on the test's wallpaper.
         val choice = ThemeChoice(appearance = appearance, source = source, custom = SuiteColours.presets[0].second)
-        shot("$name-${appearance.name.lowercase()}", choice, content = content)
+        shot("$name-${appearance.name.lowercase()}", choice, dialog = dialog, content = content)
     }
+
+    /** A small phone (320 dp wide, set by the test's @Config) at the largest font size Android offers (200 %). */
+    private fun large(name: String, content: @Composable () -> Unit) = both(name, content = content)
 
     @Test fun home() = both("home-connected") { HomeScreen(connected, allowed, a) {} }
     @Test fun homeAway() = both("home-away") { HomeScreen(away, missing, a) {} }
@@ -76,6 +81,16 @@ class ScreenshotTest(private val appearance: Appearance) {
     @Test fun focus() = both("focus") { FocusPane(allowed, a, back) }
     @Test fun continuity() = both("continuity") { ContinuityPane(connected, missing, a, back) }
     @Test fun files() = both("files") { FilesPane(missing, prefs, a, back) }
+    @Test fun pairingWaiting() = both("pairing-waiting") { PairingPane(UiState(pairing = true), allowed, a, back) }
+    @Test fun pairingUnpaired() = both("pairing-unpaired") { PairingPane(fresh, Perms(bluetooth = false), a, back) }
+    @Test fun forgetDialog() = both("dialog-forget", dialog = true) { ForgetDialog({}, {}) }
+    @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi", fontScale = 2f) fun homeLargeFont() = large("home-large-font") { HomeScreen(connected, allowed, a) {} }
+    @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi", fontScale = 2f) fun homeUnpairedLargeFont() = large("home-unpaired-large-font") { HomeScreen(fresh, Perms(bluetooth = false), a) {} }
+    @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi", fontScale = 2f) fun appearanceLargeFont() = large("appearance-large-font") {
+        AppearancePane(ThemeChoice(source = ColourSource.Custom, custom = SuiteColours.presets[0].second), null, connected, a, back)
+    }
+    @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi", fontScale = 2f) fun pairingLargeFont() = large("pairing-code-large-font") { PairingPane(pairing, allowed, a, back) }
+    @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi", fontScale = 2f) fun clipboardLargeFont() = large("clipboard-no-service-large-font") { ClipboardPane(missing, prefs, a, back) }
     @Test fun pairingCode() = both("pairing-code") { PairingPane(pairing, allowed, a, back) }
     @Test fun pairingPaired() = both("pairing-paired") { PairingPane(connected, allowed, a, back) }
     @Test fun appearance() = both("appearance") {
@@ -87,7 +102,7 @@ class ScreenshotTest(private val appearance: Appearance) {
     private val computerGreen = SharedColour(SuiteColours.presets[2].second, tint = false)
     private fun synced(name: String, content: @Composable () -> Unit) {
         val choice = ThemeChoice(appearance = appearance, source = ColourSource.Custom, custom = SuiteColours.presets[0].second)
-        shot("$name-${appearance.name.lowercase()}", choice, computerGreen, content)
+        shot("$name-${appearance.name.lowercase()}", choice, computerGreen, content = content)
     }
     @Test fun homeSynced() = synced("home-computer-colour") { HomeScreen(connected, allowed, a) {} }
     @Test fun appearanceSynced() = synced("appearance-computer-colour") {

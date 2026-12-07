@@ -5,8 +5,9 @@
 // Copy this file into the app (package name to suit), then wrap the UI in GoobTheme { … }. Read values through
 // GoobTheme.colors / GoobTheme.spacing etc. CSS px map to dp, and font px map to sp.
 //
-// GoobLink's copy, changed in two places only: LocalGoobColors is internal, and GoobTheme(colors) takes finished
-// colours, so SuiteTheme.kt can lay a palette made from a seed over them.
+// GoobLink's copy, changed in a few places only: LocalGoobColors is internal; GoobTheme(colors) takes finished
+// colours, so SuiteTheme.kt can lay a palette made from a seed over them; and two framed-window values the kit's
+// copy doesn't have yet, `cardBorder` (tokens.css --card-border) and `GoobRadii.card` (--radius-card).
 
 package dev.goob.kit
 
@@ -20,6 +21,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,7 +58,15 @@ data class GoobColors(
     val onDanger: Color,
     val success: Color,
     val isDark: Boolean,
-)
+) {
+    // The framed window's colours (tokens.css --frame, --card, --card-group): made from the grounds above, as on the
+    // desktop, so a seeded palette moves them too. The frame is the window's ground, the card a step lighter.
+    val frame: Color get() = surface
+    val card: Color get() = if (isDark) raised else bg
+    val cardGroup: Color get() = surface
+    /** --card-border: --separator in light; in dark color-mix(in srgb, --separator 70%, --text 8%) (78% opaque). */
+    val cardBorder: Color get() = if (isDark) lerp(separator, text, 8f / 78f).copy(alpha = 0.78f) else separator
+}
 
 object GoobPalette {
     // tokens: palette-light
@@ -203,6 +213,8 @@ object GoobRadii {
     val md = RoundedCornerShape(8.dp)
     val lg = RoundedCornerShape(10.dp)
     val xl = RoundedCornerShape(14.dp)
+    /** --radius-card: the framed window's content card (the same 14 as xl, named for what it is). */
+    val card = RoundedCornerShape(14.dp)
     val bubble = RoundedCornerShape(18.dp)
     val full = RoundedCornerShape(percent = 50)
 }

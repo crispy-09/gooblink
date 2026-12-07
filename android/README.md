@@ -2,14 +2,14 @@
 
 The phone's half of GoobLink: a Bluetooth LE peripheral that sends the phone's notifications, music, clipboard, files and state to the computer and does what the computer asks. Kotlin and Jetpack Compose, Android 14 (API 34) and later.
 
-It came from the legacy app (`the legacy GoobLink checkout/android`, at commit `abe827e`; the first commit here is that copy unchanged). The protocol, the link and every feature are the legacy app's, plus two additions: the computer's colours (`theme`) and the rest of a hand-over's queue (`mqueue`), both in `../PROTOCOL.md`, which an older computer simply never sends. What changed is the look: the screens are drawn with GoobKit's tokens and laid out like the desktop GoobLink. `docs/design.md` has the token mapping, the screen map and what differs from the desktop.
+It came from the legacy app (`the legacy GoobLink checkout/android`, at commit `abe827e`; the first commit here is that copy unchanged). The protocol, the link and every feature are the legacy app's, plus two additions: the computer's colours (`theme`) and the rest of a hand-over's queue (`mqueue`), both in `../PROTOCOL.md`, which an older computer simply never sends. What changed is the look: the screens are drawn with GoobKit's tokens and laid out like the desktop GoobLink, in its framed look (the screen as the frame, sections as outlined cards, pill buttons). `docs/design.md` has the token mapping, the screen map and what differs from the desktop.
 
 ## Layout
 
 | Part | What |
 | --- | --- |
 | `app/` | The app (`dev.gooblink`): `Bridge.kt` (pairing, session, messages), `BleLink.kt`, `Proto.kt`, `NotifListener.kt`, `Media.kt`, `Continuity.kt`, `Services.kt`, `Glyph.kt` as in the legacy app; `MainActivity.kt` (permissions, actions, which screen) and `Screens.kt` (the screens). |
-| `goobkit/` | GoobKit for Compose (`dev.goob.kit`): `GoobTokens.kt` (GoobKit's `android/GoobTokens.kt`), `Hct.kt` and `Palette.kt` (`paletteFromSeed` ported), `SuiteTheme.kt` (light/dark, where the colour comes from, and a colour shared by the computer), `Components.kt` (groups, rows, switch, buttons, notices), `Icons.kt` (Lucide). Licences of the ported code in `goobkit/licenses/`. |
+| `goobkit/` | GoobKit for Compose (`dev.goob.kit`): `GoobTokens.kt` (GoobKit's `android/GoobTokens.kt`, with `cardBorder` and `GoobRadii.card` added), `Hct.kt` and `Palette.kt` (`paletteFromSeed` ported), `SuiteTheme.kt` (light/dark, where the colour comes from, and a colour shared by the computer), `Components.kt` (the pane on the frame, cards, groups, rows, switch, pill buttons, quick-action tiles, notices, segmented control, dialog, menu), `Icons.kt` (Lucide). Licences of the ported code in `goobkit/licenses/`. |
 | `app/libs/glyph-matrix-sdk-2.0.aar` | Nothing's Glyph Matrix SDK, for file progress on the back of Nothing phones (as in the legacy app). |
 
 ## Building
@@ -17,7 +17,7 @@ It came from the legacy app (`the legacy GoobLink checkout/android`, at commit `
 Needs the Android SDK (on this Mac `/opt/homebrew/share/android-commandlinetools`, written to `local.properties` as `sdk.dir=…`, not committed) and JDK 25 (pinned in `gradle.properties`).
 
 - `./gradlew assembleRelease` makes `app/build/outputs/apk/release/app-release.apk`, the build for daily use (not debuggable). `./gradlew assembleDebug` the debug build.
-- `./gradlew testDebugUnitTest` runs the protocol vectors (`ProtoTest`), the queue choice (`QueuePickTest`), the palette against GoobKit's JavaScript (`PaletteTest`, 600+ seeds, all equal) `SharedColourTest` (the computer's colour parsed, and winning over the phone's choice only while matching), `ThemeSyncTest` (Robolectric: the `theme` message kept on disk, cleared by an empty seed and by forgetting the computer) and `ScreenshotTest`, which draws every screen light and dark under Robolectric into `app/build/screenshots/` (`home-computer-colour-*` and `appearance-computer-colour-*` with a colour from the computer).
+- `./gradlew testDebugUnitTest` runs the protocol vectors (`ProtoTest`), the queue choice (`QueuePickTest`), the palette against GoobKit's JavaScript (`PaletteTest`, 600+ seeds, all equal) `SharedColourTest` (the computer's colour parsed, and winning over the phone's choice only while matching), `ThemeSyncTest` (Robolectric: the `theme` message kept on disk, cleared by an empty seed and by forgetting the computer) and `ScreenshotTest`, which draws every screen light and dark under Robolectric into `app/build/screenshots/` (`home-computer-colour-*` and `appearance-computer-colour-*` with a colour from the computer; `dialog-forget-*` the Forget dialog; `*-large-font-*` a 320 dp wide phone at 200 % font size). Robolectric's drawing is close to a phone's but not the same (fonts, the dialog's window): the pictures have not been compared with the app on a phone.
 - `./gradlew lintDebug`: one error remains, carried over from the legacy app (`QUERY_ALL_PACKAGES`, which the computer's app list needs).
 
 ## Installing over the legacy app

@@ -12,15 +12,19 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -35,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,6 +51,13 @@ import dev.goob.kit.Appearance
 import dev.goob.kit.ButtonVariant
 import dev.goob.kit.ColourSource
 import dev.goob.kit.GoobButton
+import dev.goob.kit.GoobCard
+import dev.goob.kit.GoobIconButton
+import dev.goob.kit.GoobMenu
+import dev.goob.kit.GoobDialog
+import dev.goob.kit.GoobPhoneType
+import dev.goob.kit.GroupBlock
+import dev.goob.kit.SectionTitle
 import dev.goob.kit.GoobIcons
 import dev.goob.kit.GoobPane
 import dev.goob.kit.GoobRadii
@@ -136,6 +148,7 @@ fun HomeScreen(ui: UiState, perms: Perms, a: Actions, open: (Screen) -> Unit) {
     val c = GoobTheme.colors
     GoobPane(
         title = if (ui.paired) computerName(ui) else "GoobLink",
+        leading = { ComputerBadge(ui) },
         subtitle = { StatusLine(ui) },
     ) {
         if (perms.firstMissing != null || ui.ringing || ui.pairing || !ui.paired) Column(verticalArrangement = Arrangement.spacedBy(GoobSpacing.s4)) {
@@ -150,11 +163,7 @@ fun HomeScreen(ui: UiState, perms: Perms, a: Actions, open: (Screen) -> Unit) {
         }
 
         if (ui.paired) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                QuickAction(GoobIcons.Clipboard, "Send clipboard", a::sendClipboard, enabled = ui.ready)
-                QuickAction(GoobIcons.MonitorDown, "Music to computer", a::musicToComputer, enabled = ui.ready)
-                QuickAction(GoobIcons.Lock, "Lock computer", a::lockComputer, enabled = ui.ready)
-            }
+            QuickActions(ui, a)
         }
 
         ui.macMedia?.let { ComputerPlaying(it, computerName(ui), a) }
@@ -185,7 +194,38 @@ fun HomeScreen(ui: UiState, perms: Perms, a: Actions, open: (Screen) -> Unit) {
             NavRow("Appearance", GoobIcons.Paintbrush, { open(Screen.Appearance) })
         }
         Text("Which apps' notifications are sent, and most other settings, are chosen in GoobLink on the computer.",
-            Modifier.padding(horizontal = GoobSpacing.s5), style = GoobType.sm, color = c.text2)
+            Modifier.padding(horizontal = GoobSpacing.s5), style = GoobType.md, color = c.text2)
+    }
+}
+
+/**
+ * Send clipboard, music to the computer, lock it: three tiles side by side, or stacked full width when a tile would
+ * be too narrow for its name (a small phone, a large font size).
+ */
+@Composable
+private fun QuickActions(ui: UiState, a: Actions) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tileWidth = (maxWidth - GoobSpacing.s4 * 2) / 3
+        val wide = tileWidth.value / LocalDensity.current.fontScale < 104f
+        val actions = listOf(
+            Triple(GoobIcons.Clipboard, "Send clipboard", a::sendClipboard),
+            Triple(GoobIcons.MonitorDown, "Music to computer", a::musicToComputer),
+            Triple(GoobIcons.Lock, "Lock computer", a::lockComputer),
+        )
+        if (wide) Column(verticalArrangement = Arrangement.spacedBy(GoobSpacing.s4)) {
+            actions.forEach { (icon, label, run) -> QuickAction(icon, label, run, Modifier.fillMaxWidth(), enabled = ui.ready, wide = true) }
+        } else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s4)) {
+            actions.forEach { (icon, label, run) -> QuickAction(icon, label, run, Modifier.weight(1f).fillMaxHeight(), enabled = ui.ready) }
+        }
+    }
+}
+
+/** The computer as the desktop panel shows the phone: its icon in a round badge, in the accent while connected. */
+@Composable
+private fun ComputerBadge(ui: UiState) {
+    val c = GoobTheme.colors
+    Box(Modifier.size(52.dp).clip(CircleShape).background(c.fill), contentAlignment = Alignment.Center) {
+        Icon(GoobIcons.Laptop, null, Modifier.size(26.dp), tint = if (ui.ready) c.accentText else c.text2)
     }
 }
 
@@ -199,12 +239,12 @@ private fun StatusLine(ui: UiState) {
             ui.paired -> "Not in reach"
             else -> "Not paired"
         }
-        Text(text, style = GoobType.base, color = c.text2)
+        Text(text, style = GoobType.lg, color = c.text2)
         if (ui.ready && ui.macBattery >= 0) {
-            Text("·", style = GoobType.base, color = c.text2)
+            Text("·", style = GoobType.lg, color = c.text2)
             Icon(if (ui.macCharging) GoobIcons.BatteryCharging else GoobIcons.Battery,
                 if (ui.macCharging) "Charging" else "Battery", Modifier.size(16.dp), tint = c.text2)
-            Text("${ui.macBattery}%", style = GoobType.base, color = c.text2)
+            Text("${ui.macBattery}%", style = GoobType.lg, color = c.text2)
         }
     }
 }
@@ -212,27 +252,29 @@ private fun StatusLine(ui: UiState) {
 @Composable
 private fun ComputerPlaying(m: MacMediaState, name: String, a: Actions) {
     val c = GoobTheme.colors
-    SettingsGroup(title = "Playing on $name") {
-        Column(Modifier.fillMaxWidth().background(c.raised).padding(GoobSpacing.s5), verticalArrangement = Arrangement.spacedBy(GoobSpacing.s5)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s5)) {
-                Artwork(m.art)
-                Column(Modifier.weight(1f)) {
-                    Text(m.title, style = GoobType.lg.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (m.artist.isNotEmpty()) Text(m.artist, style = GoobType.md, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(verticalArrangement = Arrangement.spacedBy(GoobSpacing.s4)) {
+        SectionTitle("Playing on $name")
+        GoobCard {
+            Column(Modifier.padding(GoobSpacing.s6), verticalArrangement = Arrangement.spacedBy(GoobSpacing.s6)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s5)) {
+                    Artwork(m.art)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(m.title, style = GoobType.xl, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (m.artist.isNotEmpty()) Text(m.artist, style = GoobType.base, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // More than one player there: which of them to show and control.
+                        if (m.sessions.size > 1) PlayerChooser(m, a)
+                        else if (m.app.isNotEmpty()) Text(m.app, style = GoobType.md, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                // More than one player there: which of them to show and control.
-                if (m.sessions.size > 1) PlayerChooser(m, a)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s5, Alignment.CenterHorizontally),
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s7, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RoundIconButton(GoobIcons.SkipBack, "Previous", a::previous, size = 44.dp)
+                    GoobIconButton(GoobIcons.SkipBack, "Previous", a::previous)
                     RoundIconButton(if (m.playing) GoobIcons.Pause else GoobIcons.Play, if (m.playing) "Pause" else "Play",
-                        a::playPause, style = RoundStyle.Accent)
-                    RoundIconButton(GoobIcons.SkipForward, "Next", a::next, size = 44.dp)
+                        a::playPause, style = RoundStyle.Accent, size = 56.dp)
+                    GoobIconButton(GoobIcons.SkipForward, "Next", a::next)
                 }
+                GoobButton("Play on this phone", a::musicToPhone, icon = GoobIcons.Smartphone, modifier = Modifier.fillMaxWidth())
             }
-            GoobButton("Play on this phone", a::musicToPhone, icon = GoobIcons.Smartphone, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -240,8 +282,8 @@ private fun ComputerPlaying(m: MacMediaState, name: String, a: Actions) {
 @Composable
 private fun Artwork(art: Bitmap?) {
     val c = GoobTheme.colors
-    if (art != null) Image(art.asImageBitmap(), null, Modifier.size(56.dp).clip(GoobRadii.md))
-    else Box(Modifier.size(56.dp).clip(GoobRadii.md).background(c.fill), contentAlignment = Alignment.Center) {
+    if (art != null) Image(art.asImageBitmap(), null, Modifier.size(64.dp).clip(GoobRadii.lg))
+    else Box(Modifier.size(64.dp).clip(GoobRadii.lg).background(c.fill), contentAlignment = Alignment.Center) {
         Icon(GoobIcons.AudioLines, null, Modifier.size(22.dp), tint = c.text3)
     }
 }
@@ -252,13 +294,14 @@ private fun PlayerChooser(m: MacMediaState, a: Actions) {
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.clip(GoobRadii.md).clickable(role = Role.Button) { open = true }.padding(GoobSpacing.s3),
+            Modifier.offset(x = -GoobSpacing.s3).clip(GoobRadii.full).clickable(role = Role.Button) { open = true }
+                .heightIn(min = 40.dp).padding(horizontal = GoobSpacing.s3),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s1),
         ) {
             Text(m.app.ifEmpty { "Player" }, style = GoobType.md, color = c.text2, maxLines = 1)
             Icon(GoobIcons.ChevronDown, "Choose the player", Modifier.size(16.dp), tint = c.text2)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.raised) {
+        GoobMenu(open, { open = false }) {
             ChooserItem("Whatever plays", m.sel.isEmpty()) { open = false; a.selectPlayer("") }
             m.sessions.forEach { (pkg, name) -> ChooserItem(name, m.sel == pkg) { open = false; a.selectPlayer(pkg) } }
         }
@@ -281,9 +324,9 @@ private fun ChooserItem(label: String, chosen: Boolean, onClick: () -> Unit) {
 @Composable
 private fun PermissionRow(title: String, why: String, ok: Boolean, button: String = "Allow", onAllow: () -> Unit) {
     val c = GoobTheme.colors
-    SettingsRow(title, why) {
-        if (ok) Icon(GoobIcons.Check, "Allowed", Modifier.size(20.dp), tint = c.text2)
-        else GoobButton(button, onAllow)
+    SettingsRow(title, why, inline = ok) {
+        if (ok) Icon(GoobIcons.Check, "Allowed", Modifier.size(22.dp), tint = c.text2)
+        else GoobButton(button, onAllow, ButtonVariant.Primary)
     }
 }
 
@@ -387,39 +430,41 @@ fun PairingPane(ui: UiState, perms: Perms, a: Actions, back: () -> Unit) {
         if (!perms.bluetooth && !ui.paired) Notice("Pairing needs Bluetooth.", NoticeTone.Warning, "Allow", a::askBluetooth)
 
         if (ui.pairing) SettingsGroup(title = "Pairing") {
-            Column(Modifier.fillMaxWidth().background(c.raised).padding(GoobSpacing.s6),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(GoobSpacing.s5)) {
+            GroupBlock(horizontalAlignment = Alignment.CenterHorizontally) {
                 val code = ui.pairCode
                 if (code == null) {
                     Text("Waiting for the computer. In GoobLink there, open Pairing and choose Pair a phone.",
                         style = GoobType.base, color = c.text2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     GoobButton("Cancel", a::cancelPairing)
                 } else {
-                    Text(code.chunked(3).joinToString(" "), style = GoobType.xxl.copy(fontSize = 40.sp, lineHeight = 46.sp),
+                    Text(code.chunked(3).joinToString(" "), style = GoobPhoneType.paneTitle.copy(fontSize = 40.sp, lineHeight = 48.sp, letterSpacing = 2.sp),
                         color = c.text, modifier = Modifier.semantics { contentDescription = "Pairing code $code" })
                     if (ui.pairConfirmed) {
-                        Text("Now confirm on the computer.", style = GoobType.base, color = c.text2)
+                        Text("Now confirm on the computer.", style = GoobType.base, color = c.text2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         GoobButton("Cancel", a::cancelPairing)
                     } else {
-                        Text("Is this the code on the computer?", style = GoobType.base, color = c.text2)
-                        Row(horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s4)) {
+                        Text("Is this the code on the computer?", style = GoobType.base, color = c.text2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s4, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(GoobSpacing.s2)) {
                             GoobButton("It doesn't", a::cancelPairing)
-                            GoobButton("It matches", a::confirmPairing, ButtonVariant.Primary)
+                            GoobButton("It matches", a::confirmPairing, ButtonVariant.Primary, icon = GoobIcons.Check)
                         }
                     }
                 }
             }
         }
     }
-    if (forgetting) AlertDialog(
-        onDismissRequest = { forgetting = false },
-        containerColor = c.raised,
-        title = { Text("Forget this computer?", style = GoobType.xl, color = c.text) },
-        text = { Text("Nothing is sent between the two until they are paired again. Forget the phone in GoobLink on the computer as well.",
-            style = GoobType.base, color = c.text2) },
-        confirmButton = { GoobButton("Forget", { forgetting = false; a.forget() }, ButtonVariant.Danger) },
-        dismissButton = { GoobButton("Cancel", { forgetting = false }) },
-    )
+    if (forgetting) ForgetDialog({ forgetting = false }, { forgetting = false; a.forget() })
+}
+
+@Composable
+fun ForgetDialog(dismiss: () -> Unit, forget: () -> Unit) = GoobDialog(
+    "Forget this computer?",
+    "Nothing is sent between the two until they are paired again. Forget the phone in GoobLink on the computer as well.",
+    dismiss,
+) {
+    GoobButton("Cancel", dismiss)
+    GoobButton("Forget", forget, ButtonVariant.Danger)
 }
 
 @Composable
@@ -447,13 +492,13 @@ fun AppearancePane(choice: ThemeChoice, shared: SharedColour?, ui: UiState, a: A
             })
         if (matching) return@SettingsGroup
         // The title above the choices: three of them don't fit beside it on a narrow phone.
-        Column(Modifier.fillMaxWidth().background(c.raised).padding(GoobSpacing.s5), verticalArrangement = Arrangement.spacedBy(GoobSpacing.s4)) {
-            Text("Colour from", style = GoobType.lg, color = c.text)
+        GroupBlock {
+            Text("Colour from", style = GoobType.lg.copy(fontSize = 16.sp, lineHeight = 22.sp), color = c.text)
             Segmented(listOf(ColourSource.Wallpaper to "Wallpaper", ColourSource.Custom to "One colour", ColourSource.App to "GoobLink's own"),
                 choice.source, fill = true) { v -> a.setTheme { it.copy(source = v) } }
         }
         if (choice.source == ColourSource.Custom) {
-            Column(Modifier.fillMaxWidth().background(c.raised).padding(GoobSpacing.s5)) {
+            GroupBlock {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(GoobSpacing.s4), verticalArrangement = Arrangement.spacedBy(GoobSpacing.s4)) {
                     SuiteColours.presets.forEach { (name, colour) ->
                         val on = choice.custom == colour
