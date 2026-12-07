@@ -49,8 +49,8 @@ wails3 build EXTRA_TAGS=goobdev        # a development build (bin/GoobLink)
 Run a development build against the simulated phone, with everything kept in a scratch folder:
 
 ```sh
-GOOBLINK_SIM=1 GOOBLINK_KEYCHAIN=memory GOOBLINK_SETTINGS_DIR=<scratch> GOOB_CONFIG_DIR=<scratch> \
-  GOOBLINK_RUN_DIR=<scratch>/run bin/GoobLink
+GOOBLINK_SIM=1 GOOBLINK_KEYCHAIN=memory GOOBLINK_SETTINGS_DIR=/tmp/goob-scratch GOOB_CONFIG_DIR=/tmp/goob-scratch \
+  GOOBLINK_RUN_DIR=/tmp/goob-scratch/run bin/GoobLink
 ```
 
 Phone app: `cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug` (Android SDK in `android/local.properties`, JDK 25). `ScreenshotTest` draws every screen under Robolectric.
