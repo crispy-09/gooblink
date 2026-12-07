@@ -17,44 +17,48 @@
 </script>
 
 <div class="phone gk-scroll" data-file-drop-target>
-  <header>
-    <h1>{view.phoneName || 'Phone'}</h1>
-    <p class="status">
-      {#if view.notice}<span role="status">{view.notice}</span>{:else}
-        {phaseText(view)}
-        {#if ready && view.battery >= 0} · <Battery level={view.battery} charging={view.charging} />{/if}
-        {#if ready && view.signal != null} · signal {view.signal} dBm{/if}
-        {#if ready && view.dnd} · Do Not Disturb{/if}
-      {/if}
-    </p>
-  </header>
+  <div class="inner">
+    <header>
+      <h1>{view.phoneName || 'Phone'}</h1>
+      <p class="status">
+        {#if view.notice}<span role="status">{view.notice}</span>{:else}
+          {phaseText(view)}
+          {#if ready && view.battery >= 0} · <Battery level={view.battery} charging={view.charging} />{/if}
+          {#if ready && view.signal != null} · signal {view.signal} dBm{/if}
+          {#if ready && view.dnd} · Do Not Disturb{/if}
+        {/if}
+      </p>
+    </header>
 
-  {#if !view.paired}
-    <Notice action="Pair" onaction={() => Events.Emit('navigate', 'pairing')}>No phone is paired yet.</Notice>
-  {:else}
-    {#if ready && !view.listenerOK}
-      <Notice tone="warning">The phone doesn't let GoobLink read its notifications. Allow it in the phone's settings.</Notice>
+    {#if !view.paired}
+      <Notice action="Pair" onaction={() => Events.Emit('navigate', 'pairing')}>No phone is paired yet.</Notice>
+    {:else}
+      {#if ready && !view.listenerOK}
+        <Notice tone="warning">The phone doesn't let GoobLink read its notifications. Allow it in the phone's settings.</Notice>
+      {/if}
+      <div class="actions">
+        <Button pill icon={BellRing} disabled={!ready} onclick={() => Link.Ring(!view.ringing)}>{view.ringing ? 'Stop ringing' : 'Ring'}</Button>
+        <Button pill icon={Moon} disabled={!ready} onclick={() => Link.SetPhoneDND(!view.dnd)}>{view.dnd ? 'Do Not Disturb off' : 'Do Not Disturb'}</Button>
+        <Button pill icon={Lock} disabled={!ready} onclick={() => Link.LockPhone()}>Lock</Button>
+        <Button pill icon={Upload} disabled={!ready} onclick={() => Link.ChooseAndSend()}>Send files</Button>
+        <Button pill icon={Camera} disabled={!ready} onclick={() => Link.ScreenshotPhone()}>Screenshot</Button>
+      </div>
+      {#if view.transfer}
+        <ProgressBar value={view.transfer.fraction} label={(view.transfer.sending ? 'Sending ' : 'Receiving ') + view.transfer.name}
+          detail={view.transfer.secondsLeft >= 0 ? `${view.transfer.secondsLeft} s left` : ''} />
+      {/if}
+      <h2>Playing</h2>
+      {#if view.phoneMedia || view.computerMedia}<NowPlaying />{:else}<p class="dim">Nothing is playing.</p>{/if}
+      <h2>Notifications</h2>
+      <NotificationList />
     {/if}
-    <div class="actions">
-      <Button icon={BellRing} disabled={!ready} onclick={() => Link.Ring(!view.ringing)}>{view.ringing ? 'Stop ringing' : 'Ring'}</Button>
-      <Button icon={Moon} disabled={!ready} onclick={() => Link.SetPhoneDND(!view.dnd)}>{view.dnd ? 'Do Not Disturb off' : 'Do Not Disturb'}</Button>
-      <Button icon={Lock} disabled={!ready} onclick={() => Link.LockPhone()}>Lock</Button>
-      <Button icon={Upload} disabled={!ready} onclick={() => Link.ChooseAndSend()}>Send files</Button>
-      <Button icon={Camera} disabled={!ready} onclick={() => Link.ScreenshotPhone()}>Screenshot</Button>
-    </div>
-    {#if view.transfer}
-      <ProgressBar value={view.transfer.fraction} label={(view.transfer.sending ? 'Sending ' : 'Receiving ') + view.transfer.name}
-        detail={view.transfer.secondsLeft >= 0 ? `${view.transfer.secondsLeft} s left` : ''} />
-    {/if}
-    <h2>Playing</h2>
-    {#if view.phoneMedia || view.computerMedia}<NowPlaying />{:else}<p class="dim">Nothing is playing.</p>{/if}
-    <h2>Notifications</h2>
-    <NotificationList />
-  {/if}
+  </div>
 </div>
 
 <style>
-  .phone { height: 100%; overflow: auto; padding: var(--space-8) var(--space-8) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
+  /* Scrolls inside the window's card; the content keeps a readable width in a wide window, as the settings do. */
+  .phone { height: 100%; overflow: auto; }
+  .inner { max-width: 760px; margin: 0 auto; padding: var(--space-6) var(--space-7) var(--space-8); display: flex; flex-direction: column; gap: var(--space-4); }
   h1 { margin: 0; font-size: var(--text-2xl); font-weight: var(--weight-semibold); }
   h2 { margin: var(--space-3) 0 0; font-size: var(--text-md); font-weight: var(--weight-semibold); }
   .status { margin: var(--space-1) 0 0; color: var(--text-2); display: flex; align-items: center; gap: var(--space-1); min-height: 20px; }

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"sync"
@@ -109,4 +110,19 @@ func (simBanners) Current() []heur.Banner { return nil }
 // screenshots can be taken without clicking.
 func devView() (pane string, panel bool) {
 	return os.Getenv("GOOBLINK_PANE"), os.Getenv("GOOBLINK_PANEL") == "1"
+}
+
+// devSize opens the window at GOOBLINK_WINDOW=<width>x<height> (points), for screenshots at a narrow or wide size.
+func devSize() (w, h int) {
+	fmt.Sscanf(os.Getenv("GOOBLINK_WINDOW"), "%dx%d", &w, &h)
+	return w, h
+}
+
+// instanceID is the single-instance key. The simulator has its own, so it runs beside an installed GoobLink
+// instead of handing over to it (which would bring that app's window forward and quit).
+func instanceID() string {
+	if os.Getenv("GOOBLINK_SIM") == "1" {
+		return appID + ".sim"
+	}
+	return appID
 }

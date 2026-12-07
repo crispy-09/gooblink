@@ -102,7 +102,10 @@
 
 <style>
   .playing { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); }
-  .card { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--surface); }
+  .card {
+    display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-lg);
+    background: var(--group); border: var(--box-border, 0.5px solid var(--separator));
+  }
   .art { width: 44px; height: 44px; border-radius: var(--radius-sm); object-fit: cover; flex: none; }
   .blank { display: grid; place-items: center; background: var(--fill); color: var(--text-2); }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }

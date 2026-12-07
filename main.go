@@ -74,7 +74,7 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: appID,
+			UniqueID: instanceID(),
 			// Opening the app again brings its window forward instead of starting a second copy.
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) { showMain(mainWindow) },
 		},

@@ -38,10 +38,12 @@
       </div>
     </SettingsRow>
   </SettingsGroup>
-  <SettingsGroup footer="With debugging on, anything running on this computer can install apps on the phone, read its files and act as you on it. Turn it off in the phone's Developer options when you don't need it." />
+  <!-- A note on its own, not an empty group (which would draw an empty box: a stray line on the card). -->
+  <p class="note">With debugging on, anything running on this computer can install apps on the phone, read its files and act as you on it. Turn it off in the phone's Developer options when you don't need it.</p>
 </SettingsPane>
 <Menu bind:open={appsOpen} anchor={appsAnchor} items={apps} label="The phone's apps" />
 
 <style>
+  .note { margin: 0 var(--space-5); font-size: var(--text-sm); color: var(--text-2); line-height: var(--leading-tight); }
   .open { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
 </style>

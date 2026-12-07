@@ -65,9 +65,13 @@ func setupTray(app *application.App, mainWindow *application.WebviewWindow, sett
 	})
 	app.Event.On("app:quit", func(*application.CustomEvent) { app.Quit() })
 
-	if pane, show := devView(); pane != "" || show {
+	w, h := devSize()
+	if pane, show := devView(); pane != "" || show || w > 0 {
 		go func() {
 			time.Sleep(2500 * time.Millisecond)
+			if w > 0 && h > 0 {
+				application.InvokeAsync(func() { mainWindow.SetSize(w, h) })
+			}
 			if pane != "" {
 				mainWindow.EmitEvent("navigate", pane)
 			}

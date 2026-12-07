@@ -64,8 +64,14 @@
 {/if}
 
 <style>
-  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-  li { display: flex; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-md); }
+  /* One box, as the settings groups are: --group (inside the window's card, the frame's colour; the panel sets its
+     own) with a thin outline, rows divided by hairlines. */
+  ul {
+    list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+    background: var(--group); border: var(--box-border, 0.5px solid var(--separator)); border-radius: var(--radius-lg); overflow: hidden;
+  }
+  li { display: flex; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); }
+  li + li { border-top: 0.5px solid var(--separator); }
   li:hover { background: var(--hover); }
   .icon { width: 24px; height: 24px; border-radius: var(--radius-xs); flex: none; margin-top: 2px; }
   .blank { background: var(--fill); }
@@ -82,6 +88,6 @@
   .draft:hover { color: var(--text); }
   .reply { margin-top: var(--space-2); }
   .side { display: flex; flex-direction: column; gap: 2px; flex: none; }
-  .none { display: flex; align-items: center; justify-content: center; gap: var(--space-2); color: var(--text-2); margin-top: var(--space-6); }
+  .none { display: flex; align-items: center; justify-content: center; gap: var(--space-2); color: var(--text-2); margin: var(--space-6) 0; }
   progress { width: 100%; height: 4px; accent-color: var(--accent); }
 </style>
