@@ -64,7 +64,9 @@ Pairing and the link to the phone aren't known to need a team signature, but an 
 
 ### Installing the phone app
 
-Android 14 or later. There is no store listing and no script that talks to a phone; build it and install it yourself (details in `android/README.md`). The phone app is built and unit-tested but **has not been run on a phone or emulator**.
+**The easy way:** download the signed APK from the [releases page](https://github.com/crispy-09/gooblink/releases) onto the phone and open it (Android 14 or later; allow your browser or file manager to install apps when asked). Later releases are signed with the same key, so they install over it and keep the pairing.
+
+To build it yourself instead: Android 14 or later. There is no store listing and no script that talks to a phone; build it and install it yourself (details in `android/README.md`). The phone app is built and unit-tested but **has not been run on a phone or emulator**.
 
 1. Install the Android SDK and JDK 25, and write the SDK's folder to `android/local.properties` as `sdk.dir=…`.
 2. `cd android && ./gradlew assembleRelease`. Without a key of your own the build is signed with your machine's debug key: fine for your own phone, not for handing on. To use your own key, give a keystore in `android/keystore.properties` or the `GOOBLINK_KEYSTORE…` variables, as `android/README.md` describes.
