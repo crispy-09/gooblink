@@ -4,9 +4,8 @@
 # GoobMusic's script of the same name.
 #   GOOBLINK_SIGN_ID="<identity>" scripts/sign-macos.sh [path/to/GoobLink.app] [identifier]
 #   GOOBLINK_SIGN_ID="<identity>" scripts/sign-macos.sh --tool <binary> <identifier>   (a development tool)
-# The identifier defaults to dev.goob.link (the bundle id). The sources' list of consumers (GoobKit
-# mediasource.KnownConsumers) names dev.gooblink.mac, so until that list changes, a build that should reach the
-# sources is signed below it: dev.gooblink.mac.next (see docs/feedback.md).
+# The identifier defaults to dev.goob.link (the bundle id), which the sources' list of consumers (GoobKit
+# mediasource.KnownConsumers) names.
 # The Team ID is read from the identity at signing time and written only to a temporary entitlements file.
 # --timestamp=none: a development signature.
 set -euo pipefail

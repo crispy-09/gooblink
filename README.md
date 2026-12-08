@@ -20,6 +20,8 @@ There are **no binary releases** and **no updater**, in the app or anywhere else
 
 ## Install
 
+To install it with the other Goob apps in one go (it asks which apps you want, gets the build tools it needs, and cleans up after itself), run `curl -fsSL https://raw.githubusercontent.com/crispy-09/goobkit/master/scripts/setup.sh | sh`; the phone app is still installed separately.
+
 **The short way: one command that builds and installs, and updates when you run it again.**
 
 ```sh
@@ -27,6 +29,8 @@ curl -fsSL https://raw.githubusercontent.com/crispy-09/gooblink/master/scripts/g
 ```
 
 It keeps the source in `~/.local/share/goob/src` (GoobLink and GoobKit side by side), builds, and installs as `scripts/install.sh` does. Run again, it fetches what is new and rebuilds only if something changed; options go after `sh -s --` (for example `| sh -s -- --system`) and are remembered. From a checkout, `scripts/get.sh` does the same with that checkout. It still needs the build tools listed below, and tells you which are missing.
+
+**The Touch Bar plugin (macOS, with GoobBar).** GoobLink's plugin for [GoobBar](https://github.com/crispy-09/goobbar) is in this repository (`cmd/gooblinkbar`), not in GoobBar's. It is built and put into GoobBar's Plugins folder automatically when you install with a signing identity: add `--sign-id "your identity"` (the same identity GoobBar was built with, since GoobBar only runs plugins signed by its own team), then quit and reopen GoobBar. An ad hoc build can't have the plugin. `--no-bar-plugin` leaves it out.
 
 The same steps by hand: `scripts/install.sh` (macOS and Linux) checks what the build needs and says what is missing and how to get it, clones [GoobKit](https://github.com/crispy-09/goobkit) next to this folder as `../GoobKit` if it isn't there (it asks first; `--yes` doesn't ask), makes a production build and installs it for you, without `sudo`:
 
