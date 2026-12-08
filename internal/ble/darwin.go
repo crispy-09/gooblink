@@ -97,6 +97,11 @@ func (r *darwinRadio) Connect(ctx context.Context, found func()) (link.Pipe, err
 	C.gl_connect()
 	select {
 	case res := <-req.result:
+		if res.pipe == nil {
+			// a plain nil, not a nil *darwinPipe inside the interface: the link checks `p != nil` before closing,
+			// and a typed nil passed that check and crashed the app when Bluetooth went off mid-connect
+			return nil, res.err
+		}
 		return res.pipe, res.err
 	case <-ctx.Done():
 		r.mu.Lock()
@@ -348,6 +353,9 @@ func (p *darwinPipe) end() {
 }
 
 func (p *darwinPipe) Close() {
+	if p == nil {
+		return
+	}
 	radio.mu.Lock()
 	mine := radio.pipe == p
 	if mine {
