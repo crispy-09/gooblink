@@ -51,7 +51,7 @@ class ScreenshotTest(private val appearance: Appearance) {
     private val pairing = UiState(pairing = true, pairCode = "123456")
     private val allowed = Perms(clipService = true, call = true, root = true)
     private val missing = Perms(listener = false, background = false, root = false)
-    private val prefs = PhonePrefs(hasGlyph = true)
+    private val prefs = PhonePrefs()
 
     private fun shot(name: String, choice: ThemeChoice, shared: SharedColour? = null, dialog: Boolean = false, content: @Composable () -> Unit) {
         rule.setContent { GoobSuiteTheme(choice, GoobAccent.Teal, shared, content) }

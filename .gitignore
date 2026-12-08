@@ -35,5 +35,3 @@ CLAUDE.md
 build/linux/GoobLink.desktop
 build/linux/appimage/
 
-# Nothing's Glyph Matrix SDK: not redistributable, each builder downloads it (android/README.md).
-android/app/libs/*.aar

@@ -139,10 +139,6 @@ class Store(ctx: Context) {
     var askBeforeSharing: Boolean
         get() = p.getBoolean("askBeforeSharing", true)
         set(v) = p.edit().putBoolean("askBeforeSharing", v).apply()
-    /** File progress on the Glyph Matrix (Nothing phones). */
-    var glyph: Boolean
-        get() = p.getBoolean("glyph", true)
-        set(v) = p.edit().putBoolean("glyph", v).apply()
     var macMediaOnPhone: Boolean
         get() = p.getBoolean("macMediaOnPhone", true)
         set(v) = p.edit().putBoolean("macMediaOnPhone", v).apply()

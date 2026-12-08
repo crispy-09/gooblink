@@ -165,7 +165,6 @@ object Transfers {
             .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_bridge), "Cancel", cancel).build())
             .build()
         try { ctx.getSystemService(NotificationManager::class.java).notify(noteOf[b.id] ?: return, n) } catch (_: SecurityException) {}
-        GlyphProgress.show(now.fraction)
     }
 
     /** A file's end in its batch; the notification goes once every file of it has ended. */
@@ -180,7 +179,6 @@ object Transfers {
             if (!b.done) null else { batches.remove(batch); lastShown.remove(batch); noteOf.remove(batch) }
         } ?: return
         try { Bridge.app.getSystemService(NotificationManager::class.java).cancel(ended) } catch (_: Exception) {}
-        GlyphProgress.end()
     }
 
     /** What a file travels over: a TCP connection on Wi-Fi, or a Bluetooth data channel. */

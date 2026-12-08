@@ -30,7 +30,6 @@ GoobLink itself is under the MIT licence (`LICENSE`). These are its **direct** d
 | Jetpack Compose (`compose-bom`; `ui`, `foundation`, `material3`, `ui-tooling-preview`) | BOM 2026.11.01 | Apache-2.0 |
 | `androidx.activity:activity-compose` | 1.13.0 | Apache-2.0 |
 | `androidx.core:core-ktx` | 1.19.1 | Apache-2.0 |
-| Nothing Glyph Matrix SDK (`glyph-matrix-sdk-2.0.aar`, **not in this repository**: its licence doesn't allow redistribution, so you download it yourself, see `android/README.md`) | 2.0 | Proprietary: Nothing's "Glyph SDK End User License Agreement" (from the SDK's repository; the `.aar` itself carries no licence file) |
 | `junit:junit` (tests) | 4.13.2 | EPL-1.0 |
 | `org.robolectric:robolectric` (tests) | 4.18.1 | MIT |
 | `androidx.compose.ui:ui-test-junit4`, `ui-test-manifest` (tests) | from the BOM | Apache-2.0 |

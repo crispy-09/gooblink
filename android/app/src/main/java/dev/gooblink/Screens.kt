@@ -106,9 +106,7 @@ data class Perms(
 data class PhonePrefs(
     val computerMusicHere: Boolean = true,
     val autoClip: Boolean = true,
-    val glyph: Boolean = true,
     val askBeforeSharing: Boolean = true,
-    val hasGlyph: Boolean = false,
 )
 
 /** What the screens can ask for. MainActivity implements it with Bridge, MacMedia and the system's settings. */
@@ -136,7 +134,6 @@ interface Actions {
     fun forget() {}
     fun setComputerMusicHere(on: Boolean) {}
     fun setAutoClip(on: Boolean) {}
-    fun setGlyph(on: Boolean) {}
     fun setAskBeforeSharing(on: Boolean) {}
     fun setTheme(f: (ThemeChoice) -> ThemeChoice) {}
 }
@@ -395,9 +392,7 @@ fun ContinuityPane(ui: UiState, perms: Perms, a: Actions, back: () -> Unit) = Go
 @Composable
 fun FilesPane(perms: Perms, prefs: PhonePrefs, a: Actions, back: () -> Unit) = GoobPane("Files", back) {
     SettingsGroup(footer = "Share a file or picture and choose GoobLink to send it. Where files go, and by which way, is set on the computer.") {
-        if (prefs.hasGlyph) SwitchRow("File progress on the Glyph Matrix", prefs.glyph, a::setGlyph,
-            description = "A ring on the back fills as a file crosses.")
-        else SettingsRow("Files from the computer", "Saved in Downloads.")
+        SettingsRow("Files from the computer", "Saved in Downloads.")
     }
     SettingsGroup(title = "Sharing to the computer") {
         SwitchRow("Ask before sending to the computer", prefs.askBeforeSharing, a::setAskBeforeSharing,

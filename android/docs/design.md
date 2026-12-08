@@ -42,7 +42,7 @@ The desktop window is a frame (`--frame`) holding the sidebar and bars, with the
 | Clipboard | Send what I copy (its switch), the clipboard service it needs |
 | Focus | Do Not Disturb's permission (the switches are on the computer) |
 | Continuity | Lock the computer; Phone permission for calls from the computer; the clipboard service for asks that open without a tap |
-| Files | Glyph Matrix progress (Nothing phones); root for the phone's own Wi-Fi network |
+| Files | root for the phone's own Wi-Fi network |
 | Pairing | The computer, Pair / Forget, the six-digit code with "It matches" / "It doesn't" |
 | Appearance | As above |
 

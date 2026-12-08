@@ -71,9 +71,7 @@ class MainActivity : ComponentActivity(), Actions {
     private fun readPrefs() = PhonePrefs(
         computerMusicHere = Bridge.store.macMediaOnPhone,
         autoClip = Bridge.store.autoClip,
-        glyph = Bridge.store.glyph,
         askBeforeSharing = Bridge.store.askBeforeSharing,
-        hasGlyph = android.os.Build.MANUFACTURER.equals("Nothing", ignoreCase = true),
     )
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -151,9 +149,6 @@ class MainActivity : ComponentActivity(), Actions {
     }
     override fun setAutoClip(on: Boolean) {
         Bridge.store.autoClip = on; prefs = prefs.copy(autoClip = on); Bridge.sendStatus()
-    }
-    override fun setGlyph(on: Boolean) {
-        Bridge.store.glyph = on; prefs = prefs.copy(glyph = on)
     }
     override fun setAskBeforeSharing(on: Boolean) {
         Bridge.store.askBeforeSharing = on; prefs = prefs.copy(askBeforeSharing = on)
