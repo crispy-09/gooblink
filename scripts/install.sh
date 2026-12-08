@@ -30,6 +30,13 @@ Options:
                  the Linux launcher and icon still go to ~/.local/share so menus find them)
   --system       macOS only: install into /Applications
   --yes          don't ask (clone GoobKit next to this folder, replace an earlier install)
+  --sign-id ID   macOS: sign with this code-signing identity (name or SHA-1, as
+                 `security find-identity -v -p codesigning` lists them); the same as setting
+                 GOOBLINK_SIGN_ID. Remembered for updates.
+  --no-bar-plugin  macOS: don't build GoobLink's plugin for GoobBar (the Touch Bar). With a signing
+                 identity it is otherwise built too and put in GoobBar's Plugins folder, where GoobBar
+                 finds it at its next start; without one it can't be made (GoobBar only runs plugins
+                 signed by the same team as itself).
   --uninstall    remove what this script installed (never settings or the pairing key)
   -h, --help     this text
 
@@ -54,6 +61,7 @@ PREFIX=""
 SYSTEM=0
 YES=0
 UNINSTALL=0
+BAR_PLUGIN=1
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--prefix)
@@ -76,6 +84,21 @@ while [ $# -gt 0 ]; do
 		;;
 	--uninstall)
 		UNINSTALL=1
+		shift
+		;;
+	--sign-id)
+		[ $# -ge 2 ] && [ -n "$2" ] || die "--sign-id needs an identity"
+		GOOBLINK_SIGN_ID=$2
+		export GOOBLINK_SIGN_ID
+		shift 2
+		;;
+	--sign-id=*)
+		GOOBLINK_SIGN_ID=${1#--sign-id=}
+		export GOOBLINK_SIGN_ID
+		shift
+		;;
+	--no-bar-plugin)
+		BAR_PLUGIN=0
 		shift
 		;;
 	-h | --help)
@@ -166,6 +189,15 @@ if [ "$UNINSTALL" = 1 ]; then
 			say "removed $TARGET"
 			removed=1
 		fi
+		plug=$(state_get bar_plugin)
+		case "$plug" in
+		*/Plugins/dev.goob.link.bar.goobplugin)
+			if [ -d "$plug" ]; then
+				rm -rf -- "$plug"
+				say "removed $plug (GoobBar stops showing it at its next start)"
+			fi
+			;;
+		esac
 	else
 		if [ -f "$TARGET" ]; then
 			rm -f -- "$TARGET"
@@ -304,7 +336,13 @@ cd "$REPO"
 say "== Installing the page's packages (npm ci)"
 (cd frontend && npm ci --no-audit --no-fund)
 
+PLUGIN_AT=""
 if [ "$OS" = Darwin ]; then
+	# An update signs as the install did, without the identity having to be given again.
+	if [ -z "${GOOBLINK_SIGN_ID:-}" ] && [ -f "$STATE" ]; then
+		GOOBLINK_SIGN_ID=$(state_get sign_id)
+		[ -n "$GOOBLINK_SIGN_ID" ] && export GOOBLINK_SIGN_ID
+	fi
 	say "== Building (wails3 package)"
 	wails3 package
 	BUILT="$REPO/bin/$APP_NAME.app"
@@ -313,6 +351,11 @@ if [ "$OS" = Darwin ]; then
 		say "== Signing with GOOBLINK_SIGN_ID"
 		scripts/sign-macos.sh "$BUILT"
 		SIGNED=identity
+		if [ "$BAR_PLUGIN" = 1 ]; then
+			say "== Building GoobLink's plugin for GoobBar (the Touch Bar)"
+			scripts/bar-plugin-macos.sh --install
+			PLUGIN_AT="${GOOBBAR_HOME:-$HOME/Library/Application Support/GoobBar}/Plugins/dev.goob.link.bar.goobplugin"
+		fi
 	else
 		SIGNED=adhoc # wails3 package signs ad hoc
 	fi
@@ -367,14 +410,22 @@ fi
 	say "system=$SYSTEM"
 	say "app=$TARGET"
 	say "signed=$SIGNED"
+	[ -n "${GOOBLINK_SIGN_ID:-}" ] && [ "$SIGNED" = identity ] && say "sign_id=$GOOBLINK_SIGN_ID"
+	[ -n "$PLUGIN_AT" ] && say "bar_plugin=$PLUGIN_AT"
 	say "source=$REPO"
 	[ "$OS" = Linux ] && say "desktop=$DESKTOP" && say "icon=$ICON"
 	say "commit=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 	say "goobkit=$(git -C "$GOOBKIT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 } >"$STATE"
+chmod 600 "$STATE"
 
 say ""
 say "Installed: $TARGET"
+if [ -n "$PLUGIN_AT" ]; then
+	say "Touch Bar plugin: $PLUGIN_AT"
+	say "  GoobBar (built with the same signing identity) shows it after you quit and reopen GoobBar; its switches are in"
+	say "  GoobBar's settings under Plugins, and GoobLink's own switch is Settings > General > Touch Bar."
+fi
 [ "$OS" = Linux ] && say "Launcher:  $DESKTOP" && say "Icon:      $ICON"
 if [ "$SIGNED" = adhoc ]; then
 	say ""
