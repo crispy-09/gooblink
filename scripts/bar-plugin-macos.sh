@@ -1,12 +1,12 @@
 #!/bin/zsh
 # Builds GoobLink's GoobBar plugin as a bundle GoobBar can run: bin/GoobLink.goobplugin, signed as
-# dev.goob.link.bar with the Goob team's identity (GoobBar starts an installed first-party plugin only when it is
-# signed so). With --install it is copied into GoobBar's Plugins folder; GoobBar picks it up at its next start
+# dev.goob.link.bar with the Goob team's identity, or with the same certificate of your own as GoobBar (GoobBar
+# starts an installed first-party plugin only when it is signed the way GoobBar is). With --install it is copied into GoobBar's Plugins folder; GoobBar picks it up at its next start
 # (or add the bundle in GoobBar's settings: Plugins > Add Plugin…).
 #   GOOBLINK_SIGN_ID="<identity>" scripts/bar-plugin-macos.sh [--install]
 set -euo pipefail
 cd "${0:A:h}/.."
-: "${GOOBLINK_SIGN_ID:?set GOOBLINK_SIGN_ID to a code-signing identity of the Goob team}"
+: "${GOOBLINK_SIGN_ID:?set GOOBLINK_SIGN_ID to the code-signing identity GoobBar is signed with (a team's, or a certificate of your own: GoobBar's README, "No Apple developer account?")}"
 B=bin/GoobLink.goobplugin
 rm -rf "$B"
 mkdir -p "$B/Contents/MacOS"

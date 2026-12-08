@@ -1,7 +1,8 @@
 // Package control is GoobLink's private local channel: how a second launch on the command line (`GoobLink
 // --status`, `notify`, …) and GoobLink's own GoobBar plugin talk to the running app. A Unix stream socket in a
 // folder only this user can open, with the same checks on every connection as the media source contract (same
-// user; on macOS, the peer's running code signed as a GoobLink identifier by this program's team), and the same
+// user; on macOS, the peer's running code signed as a GoobLink identifier the way this program is: by its team, or
+// with its own certificate when it has no Team ID), and the same
 // framing: one JSON object per line, at most 1 MiB, every message with a `type`, requests with an `id`, replies
 // with `re`. The wire is described in docs/control.md.
 package control

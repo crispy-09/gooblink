@@ -1,6 +1,7 @@
 // mediaprobe connects to the media sources running on this computer the way GoobLink does, and says what it
 // found, without any titles (the library is private): a development check of the consumer with real, signed
-// sources. It must itself be signed with the Goob team's identity, the App Group, and an identifier the sources
+// sources. It must itself be signed as the sources are (the Goob team's identity and the App Group, or the same
+// certificate of your own), with an identifier the sources
 // accept (see docs/feedback.md about GoobLink's id). Build with -tags goobdev to look for the development sources.
 //
 //	mediaprobe            report what each source plays (yes/no), its queue length and artwork

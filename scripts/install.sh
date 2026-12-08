@@ -31,12 +31,13 @@ Options:
   --system       macOS only: install into /Applications
   --yes          don't ask (clone GoobKit next to this folder, replace an earlier install)
   --sign-id ID   macOS: sign with this code-signing identity (name or SHA-1, as
-                 `security find-identity -v -p codesigning` lists them); the same as setting
-                 GOOBLINK_SIGN_ID. Remembered for updates.
+                 `security find-identity -p codesigning` lists them); the same as setting
+                 GOOBLINK_SIGN_ID. Remembered for updates. No Apple developer account? Make your
+                 own certificate: GoobBar's README, "No Apple developer account?"
   --no-bar-plugin  macOS: don't build GoobLink's plugin for GoobBar (the Touch Bar). With a signing
                  identity it is otherwise built too and put in GoobBar's Plugins folder, where GoobBar
                  finds it at its next start; without one it can't be made (GoobBar only runs plugins
-                 signed by the same team as itself).
+                 signed by the same team, or with the same certificate, as itself).
   --uninstall    remove what this script installed (never settings or the pairing key)
   -h, --help     this text
 
@@ -349,7 +350,7 @@ if [ "$OS" = Darwin ]; then
 	[ -d "$BUILT" ] || die "the build made no $BUILT"
 	if [ -n "${GOOBLINK_SIGN_ID:-}" ]; then
 		say "== Signing with GOOBLINK_SIGN_ID"
-		scripts/sign-macos.sh "$BUILT"
+		scripts/sign-macos.sh "$BUILT"   # says which trust mode it has (team or own certificate)
 		SIGNED=identity
 		if [ "$BAR_PLUGIN" = 1 ]; then
 			say "== Building GoobLink's plugin for GoobBar (the Touch Bar)"
@@ -358,6 +359,7 @@ if [ "$OS" = Darwin ]; then
 		fi
 	else
 		SIGNED=adhoc # wails3 package signs ad hoc
+		say "trust mode: ad hoc: nobody (trusts no other Goob app)"
 	fi
 else
 	say "== Building (wails3 build EXTRA_TAGS=gtk3)"
@@ -423,7 +425,7 @@ say ""
 say "Installed: $TARGET"
 if [ -n "$PLUGIN_AT" ]; then
 	say "Touch Bar plugin: $PLUGIN_AT"
-	say "  GoobBar (built with the same signing identity) shows it after you quit and reopen GoobBar; its switches are in"
+	say "  GoobBar (signed with the same team or the same certificate) shows it after you quit and reopen GoobBar; its switches are in"
 	say "  GoobBar's settings under Plugins, and GoobLink's own switch is Settings > General > Touch Bar."
 fi
 [ "$OS" = Linux ] && say "Launcher:  $DESKTOP" && say "Icon:      $ICON"
@@ -431,13 +433,14 @@ if [ "$SIGNED" = adhoc ]; then
 	say ""
 	say "This build is signed ad hoc (GOOBLINK_SIGN_ID was not set). On macOS that means:"
 	say "  - GoobLink's command line (GoobLink --status, --ring, ...) can't reach the running app: its control"
-	say "    channel accepts only programs signed by the same team as the app;"
+	say "    channel accepts only programs signed the same way as the app (same team or same certificate);"
 	say "  - it can't connect to media sources (GoobMusic and others) and the GoobBar Touch Bar plugin can't be"
-	say "    used with it: both check a team signature;"
+	say "    used with it: both check a signature with a certificate;"
 	say "  - macOS may ask again for Bluetooth, notification or keychain access after each update, since every"
 	say "    ad hoc build has a new signature."
 	say "  Pairing and the link to the phone aren't known to need a team signature, but an ad hoc build has"
-	say "  not been tried with a real phone. See README, \"Install\", for signing with your own Apple Development identity."
+	say "  not been tried with a real phone. See README, \"Install\", for signing with your own Apple Development identity,"
+	say "  or with a certificate you make yourself (GoobBar's README, \"No Apple developer account?\")."
 fi
 if [ "$OS" = Linux ]; then
 	say ""

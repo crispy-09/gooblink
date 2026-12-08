@@ -2,9 +2,10 @@
 // running GoobLink's control channel, and shows the phone's banners on the Touch Bar (internal/barplugin).
 //
 // Both connections are checked before a message is read: GoobBar must be code signed exactly as dev.goob.bar, and
-// GoobLink exactly as dev.goob.link, by this program's own team (the plugin is first-party, so its team is
-// GoobBar's: the same check the Swift SDK makes with its pinned team). An unsigned build trusts no one; a goobdev
-// build falls back to same-user checks for GoobLink only, never for GoobBar.
+// GoobLink exactly as dev.goob.link, by this program's own team, or, when it is signed with a certificate that has
+// no Team ID, with that same certificate (the plugin is first-party, so its signer is GoobBar's: the same check the
+// Swift SDK makes with its pinned team or certificate). An ad hoc build trusts no one; a goobdev build falls back to
+// same-user checks for GoobLink only, never for GoobBar.
 //
 // Started by GoobBar (GOOBBAR_SOCKET set), it ends when GoobBar is gone after a few tries, as the Swift SDK does;
 // started by hand or by GoobLink it keeps knocking every few seconds.
